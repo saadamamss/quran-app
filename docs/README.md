@@ -22,11 +22,11 @@
 
 ## 60-second summary
 
-A **Vue 3 + Vite** web app that renders the **Madinah Mushaf** (Hafs narration) page-by-page. Each of the **604 pages** is drawn with its own embedded Uthmanic `.woff2` font, so the Arabic glyph layout matches the printed Mushaf. Page text comes from a **committed local dataset** (`public/data/pages/*.json`, generated from the quran.com CDN API); audio, translation, and tafsir come from **alquran.cloud**. State is persisted manually in `localStorage` via Pinia stores. It is a **PWA** with offline text/fonts (install icons still missing).
+A **Vue 3 + Vite** web app that renders the **Madinah Mushaf** (Hafs narration) page-by-page. Each of the **604 pages** is drawn with its own embedded Uthmanic `.woff2` font, so the Arabic glyph layout matches the printed Mushaf. Page text comes from a **committed local dataset** (`public/data/pages/*.json`, generated from the quran.com CDN API); audio, translation, and tafsir come from **alquran.cloud**. State is persisted manually in `localStorage` via Pinia stores. It is a **PWA**: on first launch a start screen offers a one-time download of all 604 pages + fonts (47 bundles, ~46.7 MB) into **IndexedDB**, after which every page opens fully offline with zero page/font network requests; the download is pausable/resumable and can be skipped for on-demand font loading (install icons still missing).
 
 **One-line mental model:**
 
-> `Swiper (604 slides)` → `MushafPage` (load local page JSON → render precomputed lines with `p{N}` font) → click word → `AyahModal` / `AudioPlayer`.
+> `OfflinePrep` (one-time pack) → `Swiper (604 slides)` → `MushafPage` (IndexedDB/local page JSON → render precomputed lines with `p{N}` font) → click word → `AyahModal` / `AudioPlayer`.
 
 ---
 
@@ -34,7 +34,7 @@ A **Vue 3 + Vite** web app that renders the **Madinah Mushaf** (Hafs narration) 
 
 | Area | State |
 |------|-------|
-| Production build | ✅ Passes (`vite build`, ~13 s) |
+| Production build | ✅ Passes (`vite build`, ~7 s) |
 | Reading / page navigation | ✅ Working |
 | Desktop 2-page view | ✅ Working (with an off-by-one navigation caveat) |
 | Audio playback + continuous mode | ✅ Working |
@@ -42,7 +42,7 @@ A **Vue 3 + Vite** web app that renders the **Madinah Mushaf** (Hafs narration) 
 | Bookmarks | ⚠️ Works, but cannot jump to the ayah's page |
 | Search | ⚠️ Works, depends on API `page` field |
 | Dark mode | ✅ Working |
-| PWA / offline | ⚠️ Text + fonts precached; install icons missing |
+| PWA / offline | ✅ Offline pack (IndexedDB) / SW precache; install icons missing |
 | Routing (Home/Surah/Bookmarks views) | ❌ Dead — layout has no `<router-view>` |
 | Tests / lint / type-check | ❌ None configured |
 
@@ -76,16 +76,18 @@ quran-app/
 ├── public/
 │   ├── data/                 ← generated local page dataset (604 JSON + manifest)
 │   ├── favicon.ico
-│   └── fonts/                ← 604 page fonts (p1…p604.woff2) + 6 extras (~49 MB)
+│   ├── fonts/                ← 604 page fonts (p1…p604.woff2) + 6 extras (~49 MB)
+│   └── font-bundles/         ← generated preview/dev: 47 bundles for the offline pack (gitignored)
+├── scripts/                  ← data fetch/validate + pack-resources.mjs (font/page bundles)
 ├── src/
-│   ├── App.vue               ← root: router-view + AyahModal + AudioPlayer
+│   ├── App.vue               ← root: OfflinePrep gate → router-view + AyahModal + AudioPlayer
 │   ├── main.js               ← createApp + Pinia + Router
 │   ├── chapters.js           ← 114 surah metadata
 │   ├── router/index.js       ← 3 routes (nested under default layout)
 │   ├── layouts/default.vue   ← app shell (header + sidebar + MushafSlider)
-│   ├── components/           ← 15 components (≈7 active)
+│   ├── components/           ← 16 components (≈11 active, incl. OfflinePrep)
 │   ├── stores/               ← 4 stores (2 active, 2 legacy)
-│   ├── services/             ← external API wrappers
+│   ├── services/             ← API wrappers + localPageService, fontService, offlinePackService
 │   ├── utils/                ← hand-maintained Quran datasets
 │   ├── views/                ← 3 stub views (never rendered)
 │   └── assets/               ← Tailwind entry + base CSS

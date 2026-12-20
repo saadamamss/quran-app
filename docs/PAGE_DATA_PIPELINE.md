@@ -1,8 +1,9 @@
 # Page Data Pipeline
 
-> **Status:** M1–M3 complete — 604 page JSON files, generator, validator, local loader,
-> `MushafPage` renders precomputed lines, neighbours are preloaded, and the dataset is
-> precached for offline use.
+> **Status:** M1–M4 + offline pack complete — 604 page JSON files, generator, validator, local
+> loader, `MushafPage` renders precomputed lines, neighbours are preloaded, the dataset is
+> precached for offline use, and a one-time start-screen download stores all 604 pages + fonts
+> in IndexedDB (47 bundles) for zero-request / fully offline reading.
 > **Branch:** `page-data` (local page dataset).
 > **Source of truth:** `scripts/fetch-pages.mjs` (generator) and `scripts/validate-pages.mjs` (validator).
 
@@ -193,31 +194,65 @@ Exit code is non-zero on any error.
    files + manifest + app shell (**615 entries / ~1.77 MB**).
 6. `quranServices.getPage` was removed; the app no longer calls the CDN from the browser.
 
-### Fonts (M4)
+### Fonts (M4) + offline pack
 
 Per-page fonts are the one heavy asset: 604 files × ~78 KB ≈ 46 MB. Precaching them all made
-the service-worker install slow, so they are now **loaded on demand**:
+the service-worker install slow, so the base mode is **loaded on demand**, with a **one-time
+offline pack** start screen for readers who prefer to wait once instead of on each new page:
 
-- `src/services/fontService.js` fetches each page font through the app's own `fetch()` (so the
-  service worker's `CacheFirst` runtime cache is used) and registers a `FontFace` from the
-  bytes, waiting for `FontFace.load()` before the page renders. It dedupes and preloads.
-  This avoids Chromium's CSS font loader, which does not reliably go through the service
-  worker and therefore failed offline even when the font was cached.
+- `src/services/fontService.js` first tries `offlinePackService.getFont(n)` (IndexedDB). If not
+  stored, it fetches `/fonts/p{N}.woff2` through the app's own `fetch()` (so the service worker's
+  `CacheFirst` runtime cache is used) and registers a `FontFace` from the bytes, waiting for
+  `FontFace.load()` before the page renders. It dedupes and preloads. The `fetch()` + `FontFace`
+  path avoids Chromium's CSS font loader, which does not reliably go through the service worker
+  and therefore failed offline even when the font was cached.
+- `src/services/localPageService.js` first tries `offlinePackService.getPage(n)` (IndexedDB),
+  then falls back to fetching `/data/pages/{n}.json`.
 - `MushafPage` loads JSON **and** the font in parallel and only paints once the font is ready —
   without this, the private-use glyph codepoints show as garbage symbols.
-- `vite.config.js` runtime-caches `/fonts/p*.woff2` with `CacheFirst` (1 year): each font is
-  downloaded once, then served from cache offline.
+- `vite.config.js` runtime-caches `/fonts/p*.woff2` with `CacheFirst` (1 year): in skip mode each
+  font is downloaded once, then served from cache offline.
 - Only the visible pages (±1) load fonts eagerly; on a wide screen that is ~3 fonts, not 7.
-- The service worker now registers immediately from `src/main.js`
+- The service worker registers immediately from `src/main.js`
   (`registerSW({ immediate: true })`) instead of waiting for `load`, so a slow third-party
   asset can't delay offline setup.
 
-Trade-off: a page you have never opened needs one 78 KB font before it can render offline.
+**Offline pack (47 bundles → IndexedDB):**
+
+- `scripts/pack-resources.mjs` runs automatically via `predev` / `prebuild` (and
+  `npm run resources:pack`). It packs 13 pages per bundle into gitignored
+  `public/font-bundles/b1.bin … b47.bin` (~46.7 MB total). Each bundle contains, per page:
+  uint16 page, uint32 jsonLen, uint32 fontLen, minified page JSON bytes, woff2 font bytes
+  (10-byte entry header; 12-byte bundle header: `QFB1`, format version, count). The script
+  reuses bundles newer than their sources; `--force` rebuilds all, `--check` verifies presence.
+- `src/services/offlinePackService.js` owns IndexedDB `quran-mushaf-pack` (`pages`, `fonts`,
+  `meta`) and the downloader: 2 bundles in flight, retries with backoff, AbortSignal pause,
+  atomic per-bundle transaction (13 pages + 13 fonts), skip already-stored bundles, validate
+  counts at the end, call `navigator.storage.persist()` best-effort. `meta.version` (format
+  version `PACK_VERSION = 1`) guards against stale packs; bump it (and bundle format version in
+  the script) if the bundled data or format changes.
+- `OfflinePrep.vue` (gated in `App.vue` before the reader mounts) shows the Arabic start screen:
+  download button, bundle/page/MB progress, pause, retry on error, resumable partial state, and
+  **تخطي والمتابعة الآن** to skip and use on-demand mode. If IndexedDB is unavailable it explains
+  that and lets the user continue.
+- After completion, every page (even never opened) reads from IndexedDB — **zero page/font
+  network requests** — and works fully offline. Firefox note: `getFont` checks
+  `Object.prototype.toString.call(v) === '[object ArrayBuffer]'` because IDB returns ArrayBuffers
+  from another realm where `instanceof ArrayBuffer` is false.
+
+**Verified in real Firefox:** prep downloads 47 bundles → 604/604 pages and fonts in IDB; pages
+1, 100 and 300 render with no `/fonts/` or `/data/pages/` resource entries; reload then kill the
+preview server → pages 42, 250, 1 render offline with correct fonts; pause after 91 pages →
+resume to 604; delete bundle 21 (591/604) → reload → resume requests only `/font-bundles/b21.bin`;
+skip → page 5 loads via on-demand font/JSON requests and IDB stays empty.
+
+Trade-off: if the user skips the pack, a page never opened needs one 78 KB font before it can
+render offline.
 
 ### Possible follow-ups
 
 - Add an explicit API fallback if a local file is ever missing (currently it surfaces an error).
-- Optional "download all pages for offline" action for users who want the full Mushaf cached.
+- Add a settings action to show/clear/re-download the offline pack and its size.
 - Remove the unused KFGQPC `.ttf` files (~0.6 MB) and the dead `Untitled1.woff2`.
 
 ---

@@ -12,7 +12,7 @@
 |----|----------|-------|------|
 | 1 | 🟠 | Missing PWA icons | PWA |
 | 2 | ✅ | Offline reading (fixed in M3) | PWA / data |
-| 3 | ✅ | ~48 MB PWA precache (fixed: fonts on demand) | PWA / perf |
+| 3 | ✅ | ~48 MB PWA precache (fixed: fonts on demand + one-time offline pack) | PWA / perf |
 | 4 | 🟠 | Desktop page navigation off-by-one | Navigation |
 | 5 | 🟠 | Routing is dead (no `<router-view>`) | Routing |
 | 6 | 🟠 | Bookmarks cannot jump to the ayah page | Bookmarks |
@@ -40,19 +40,28 @@
 - **Now:** page text loads from `public/data/pages/{n}.json` via `localPageService`, and `vite.config.js` includes `json` in `globPatterns`. Build precaches all 604 page files + manifest (~1 MB) plus the fonts, so reading works offline.
 - **Remaining:** audio/tafsir are still cache-on-first-use.
 
-### 3. Precache size — ✅ Fixed (fonts on demand)
+### 3. Precache size — ✅ Fixed (fonts on demand + one-time offline pack)
 - **Was:** `globPatterns` included `woff2`, so all 604 page fonts (~46 MB) were precached at
   install: `precache 1222 entries (49192 KiB)`.
 - **Now:** only the app shell, the 604 page JSON files and the two small header fonts are
-  precached → `615 entries / ~1.77 MB`. Page fonts are fetched on demand
+  precached → `615 entries / ~1.80 MB`. Page fonts are fetched on demand
   (`fontService.ensureFont`) and runtime-cached with `CacheFirst` (1 year), so each font
   downloads once, on first view, then works offline. The bytes are fetched with `fetch()`
   and registered as a `FontFace`, because Chromium's CSS font loader bypasses the service
   worker and failed offline even when the font was cached. `MushafSlider` warms ±1 fonts
   after the swipe settles; only visible pages (±1) load fonts eagerly.
-- **Remaining:** a page never opened still needs its 78 KB font before it can render offline.
-  Optional follow-up: a "download all pages for offline" action for users who want the whole
-  Mushaf available without ever going online.
+- **Offline pack (option for the whole Mushaf):** a first-launch start screen (`OfflinePrep.vue`)
+  offers **تحميل المصحف الآن** — 47 bundles of 13 pages (page JSON + font, ~46.7 MB total,
+  generated into gitignored `public/font-bundles/` by `scripts/pack-resources.mjs`). The download
+  stores all 604 parsed page records + font `ArrayBuffer`s in IndexedDB (`quran-mushaf-pack`),
+  can be paused/resumed (stored bundles are skipped), and resumes after reload from partial state.
+  Once complete, every page — including never-opened ones — reads solely from IndexedDB: **zero
+  page/font network requests**, fully offline. **Skip** keeps the on-demand behavior above.
+  Verified in real Firefox (prep 604/604, online unvisited pages 100/300 zero requests, offline
+  reload pages 42/250/1, pause at 91/604 then resume, partial 591/604 only fetches `b21.bin`).
+- **Remaining (only if the user skips the pack):** a page never opened needs its 78 KB font
+  before it can render offline. A settings action to manage/clear the stored pack is not built
+  yet; clearing is available via DevTools (IndexedDB).
 
 ---
 
@@ -179,6 +188,7 @@
 ### Phase 1 — Offline & performance (~2–4 days)
 - [x] Precache local page JSON for offline reading (#2)
 - [x] Shrink precache / lazy-load fonts (#3)
+- [x] One-time offline pack: 47 font/page bundles → IndexedDB, progress/pause/resume/skip (#3)
 - [ ] Implement true Swiper virtualization or drop the config (#12)
 - [ ] Cache ayah details in the modal (#20)
 

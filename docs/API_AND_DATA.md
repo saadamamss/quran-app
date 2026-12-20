@@ -224,6 +224,22 @@ Total `public/fonts` size ≈ **49 MB**, **610 files** (604 page fonts + 6 extra
 
 **What is NOT persisted:** `selectedAyahKey`, `pageFirstVerseKeys`, `swiperEl`, playback position, scroll/zoom, search history.
 
+### IndexedDB — offline pack (`quran-mushaf-pack`, DB version 1)
+
+| Store | Key | Value |
+|-------|-----|-------|
+| `pages` | page number `1..604` | parsed lean page JSON object |
+| `fonts` | page number `1..604` | `ArrayBuffer` (woff2 font bytes) |
+| `meta` | `'version'` | integer pack format version (`PACK_VERSION = 1`) |
+
+Written by `offlinePackService.downloadPack()` from 47 bundles (`/font-bundles/b1.bin … b47.bin`,
+13 pages each). One transaction per bundle stores its 13 pages + 13 fonts; existing keys are
+skipped, so downloads are resumable. `meta.version` mismatch clears the pack (bump
+`PACK_VERSION` and the bundle format version in `scripts/pack-resources.mjs` when the bundled
+resources/format change). `localPageService` and `fontService` read from here first, falling back
+to network fetch when an entry is absent. Firefox IDB `ArrayBuffer`s come from another realm
+(`instanceof ArrayBuffer` is false), so `getFont` checks the `Object.prototype.toString` tag.
+
 ---
 
 ## 5. Service-worker caching matrix
@@ -231,12 +247,16 @@ Total `public/fonts` size ≈ **49 MB**, **610 files** (604 page fonts + 6 extra
 | Resource | Precached | Runtime cached | Offline? |
 |----------|-----------|----------------|----------|
 | App JS/CSS/HTML | ✅ | — | ✅ |
-| All 604 page fonts | ✅ (~48 MB) | — | ✅ (heavy) |
+| Header/UI fonts (`sura_names`, `UthmanicHafs1Ver18`, `thuluth`) | ✅ | — | ✅ |
 | Local page JSON (`/data/pages/*.json`) | ✅ (~1 MB) | — | ✅ |
-| alquran.cloud API | ❌ | ✅ CacheFirst 30d | ✅ after first use |
-| islamic.network audio | ❌ | ✅ CacheFirst 7d | ✅ after first play |
+| All 604 page fonts | ❌ (~46 MB) | ✅ `CacheFirst` 1 year (`mushaf-page-fonts`, skip mode) | ✅ via prep pack (IDB); in skip mode ✅ after first view of that page, ❌ before |
+| Font/page bundles (`/font-bundles/*.bin`) | ❌ | ❌ | not needed after prep pack is stored in IDB |
+| alquran.cloud API | ❌ | ✅ `CacheFirst` 30d | ✅ after first use |
+| islamic.network audio | ❌ | ✅ `CacheFirst` 7d | ✅ after first play |
 | qurancdn page API | ❌ | ❌ | — no longer used at runtime |
-| transparenttextures PNG | ❌ | ❌ | ❌ |
+| transparenttextures PNG | ❌ | ❌ | ❌ (cosmetic) |
 
-**Impact:** page text now comes from the app's own origin and is precached, so reading works
-fully offline with no CORS dependency. See [ISSUES.md](./ISSUES.md).
+**Impact:** page text comes from the app's own origin (precached JSON + IndexedDB offline pack),
+so reading works fully offline with no CORS dependency. With the pack completed, all 604 pages
+and fonts come from IndexedDB with **zero page/font network requests**; if the pack is skipped,
+fonts remain cache-on-first-view via the service worker. See [ISSUES.md](./ISSUES.md).

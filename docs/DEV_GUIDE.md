@@ -123,8 +123,15 @@ Open DevTools → Application → Local Storage:
 - `quran_audio_data_v2` → audio prefs
 - `quran-bookmarks` → legacy (unused)
 
+Open DevTools → Application → IndexedDB → `quran-mushaf-pack`:
+- `pages` (count 604 when prep is complete), `fonts` (count 604), `meta` (`version: 1`)
+- To reset the prep screen: delete the database and reload.
+
 ### Inspecting the service worker
-DevTools → Application → Service Workers / Cache Storage. Note the `quran-api-cache`, `quran-audio-cache` caches.
+DevTools → Application → Service Workers / Cache Storage. Note `mushaf-page-fonts` (skip-mode
+on-demand fonts), `quran-api-cache`, `quran-audio-cache`; precache is 615 entries / ~1.80 MB.
+`/font-bundles/*.bin` are not SW-cached: the prep screen fetches them once and stores the
+contents in IndexedDB.
 
 ---
 
@@ -132,7 +139,10 @@ DevTools → Application → Service Workers / Cache Storage. Note the `quran-ap
 
 Use this before shipping a change:
 
-- [ ] App loads at `/` with the last-read page restored.
+- [ ] App loads at `/` with the last-read page restored (prepared pack opens directly after a brief "جارٍ فتح المصحف…").
+- [ ] Fresh profile: prep screen appears; **تحميل المصحف الآن** shows progress (bundle/page/MB), can pause (shows "تم حفظ X من 604 صفحة") and **متابعة التحميل** resumes; IndexedDB `quran-mushaf-pack` ends with 604 pages + 604 fonts.
+- [ ] Reload while partially downloaded: start screen shows stored count and resumes only missing bundles.
+- [ ] **تخطي والمتابعة الآن**: app opens, pages load with per-page font/JSON requests, IndexedDB stays empty (0/0).
 - [ ] Swipe/arrow to next/previous page; page number updates in header.
 - [ ] On desktop (≥1200px), two pages show; navigation from Surah/Juz lands correctly.
 - [ ] Surah list → jumps to correct start page.
@@ -145,14 +155,16 @@ Use this before shipping a change:
 - [ ] Bookmark click behavior is as expected (currently opens modal only).
 - [ ] Search ≥3 chars returns results; clicking navigates.
 - [ ] Dark mode toggles and survives reload with no flash.
-- [ ] `npm run build` passes; `dist/` generated.
-- [ ] Reload offline: already-visited pages behave as expected (known gap for unvisited pages).
+- [ ] `npm run build` passes; `dist/` generated (including `dist/font-bundles/` with 47 `.bin` files).
+- [ ] After prep, turn off network (or kill preview) and reload: unvisited pages (e.g. 42, 250) render with correct fonts and **zero** requests to `/fonts/`, `/data/pages/` or `/font-bundles/` in the Network panel.
+- [ ] Skip mode offline: previously visited pages render; a never-opened page shows the font retry message.
 
 ---
 
 ## 7. Build & deployment
 
-- Build output: `dist/` (gitignored).
+- Build output: `dist/` (gitignored). `predev`/`prebuild` run `scripts/pack-resources.mjs`, which generates `public/font-bundles/b1.bin … b47.bin` (~46.7 MB, gitignored) and reuses bundles newer than their page font/JSON sources; Vite copies them into `dist/font-bundles/`.
+- If you change the page dataset or font files, `PACK_VERSION` in `offlinePackService.js` / `BUNDLE_FORMAT_VERSION` in `pack-resources.mjs` should be bumped when the format or bundled data changes; stored IndexedDB packs with an older version are cleared automatically.
 - Deploy target: Vercel (`quran-app-inky.vercel.app` per README).
 - `createWebHistory` requires SPA fallback rewrites on the host (serve `index.html` for unknown paths). Vercel usually handles this automatically for Vite SPAs; verify if adding real routes.
 - PWA assets must exist in `public/` for a proper install.
@@ -184,5 +196,4 @@ If you're new and want to help, these are high-value and low-risk:
 
 - Analyzed on **Linux**, Node **v24.15.0**, npm **11.12.1**.
 - `node_modules` initially contained a **Windows** Rollup binary; the Linux binary was installed to verify the build.
-- Production build verified: `104 modules transformed`, JS 280.64 kB / CSS 40.34 kB, PWA precache 617 entries (~48 MB).
-- Generated `dist/` was removed after verification; no tracked files were changed by the analysis.
+- Production build verified: `109 modules transformed`, JS 300.47 kB (101.01 kB gzip) / CSS 44.83 kB (10.40 kB gzip), PWA precache 615 entries (1797.72 KiB), 47 generated font/page bundles (~46.7 MB).

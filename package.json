@@ -4,12 +4,15 @@
   "private": true,
   "type": "module",
   "scripts": {
+    "predev": "node scripts/pack-resources.mjs",
     "dev": "vite",
+    "prebuild": "node scripts/pack-resources.mjs",
     "build": "vite build",
     "preview": "vite preview",
     "format": "prettier --write src/",
     "data:fetch": "node scripts/fetch-pages.mjs",
-    "data:validate": "node scripts/validate-pages.mjs"
+    "data:validate": "node scripts/validate-pages.mjs",
+    "resources:pack": "node scripts/pack-resources.mjs"
   },
   "dependencies": {
     "pinia": "^3.0.1",
