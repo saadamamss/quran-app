@@ -129,6 +129,7 @@ const goToPage = (page) => {
 .mushaf-swiper {
   width: 100%;
   height: 100%;
+  max-width: 530px;
 }
 
 .slide-placeholder {
