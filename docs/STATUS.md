@@ -48,9 +48,9 @@
 | Search ayahs | ⚠️ Works, API-dependent | `SearchBar` | Assumes `page` in results |
 | Bookmarks (add/remove/list) | ✅ Working | `quranStore` + `BookmarksList` | Persisted |
 | Bookmark → jump to ayah | ❌ Missing | `BookmarksList.goToBookmark` | Only opens modal, no page navigation |
-| Dark mode | ✅ Working | `ThemeToggle` + `index.html` | No flash on load |
-| Settings (font size / translation) | ⚠️ Partial | `quranStore.settings` | Stored but no UI controls consume `fontSize`/`translation` |
-| Settings gear button | ❌ No-op | `default.vue` header | Button rendered without handler |
+| App shell | ✅ Working | `layouts/default.vue` | No top bar: slim right icon rail + collapsible sidebar (suwar/juz/bookmarks/search) + full-height Mushaf; mobile overlay |
+| Dark mode | ✅ Working | `ThemeToggle` + `index.html` | No flash on load; toggle at bottom of the rail |
+| Settings (font size / translation) | ⚠️ Partial | `quranStore.settings` | Stored but no UI controls consume `fontSize`/`translation`; the old no-op gear button was removed with the top bar |
 | PWA install | ⚠️ Partial | `vite.config.js` | Manifest icons missing |
 | Offline pack prep screen | ✅ Working | `OfflinePrep.vue` + `offlinePackService` | First launch offers download of 47 bundles (~46.7 MB) into IndexedDB; progress, pause/resume, partial-pack resume, skip; after prep zero page/font network requests |
 | Offline reading | ✅ Working | Offline pack / SW precache + runtime font cache | Prepared: all 604 pages + fonts from IndexedDB offline. Skipped: page text/app shell precached, each page font cached on first view |

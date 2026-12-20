@@ -97,7 +97,7 @@
 - **Now:** the update happens in a `watch` and skips the write when the surah list is unchanged.
 
 ### 10. Settings UI missing; stored settings unused
-- **Evidence:** `settings` stores `translation` and `fontSize`, but nothing reads them. Header gear button has no handler.
+- **Evidence:** `settings` stores `translation` and `fontSize`, but nothing reads them. There is no settings control in the UI (the old header gear was a no-op and was removed with the top bar; the rail has only the theme toggle).
 - **Symptom:** Users can't change translation or font size; dead UI.
 - **Fix:** Build a settings panel (translation picker, font size, theme, reciter) and wire values into `AyahModal` and `MushafPage` font sizing.
 - **Effort:** M
@@ -160,7 +160,7 @@
   wrapper was deleted, so the app never calls the CDN from the browser.
 
 ### 18. Accessibility gaps
-- **Evidence:** Icon-only buttons (header gear, stop, prev/next) lack `aria-label`; clickable `<span>` words aren't keyboard-focusable; modal has no focus trap/Escape handler.
+- **Evidence:** Several icon-only buttons (audio stop, prev/next) lack `aria-label`; the rail buttons are labeled, but clickable `<span>` words aren't keyboard-focusable; modal has no focus trap/Escape handler.
 - **Fix:** Add labels, `tabindex`/`role` or real buttons, focus trap, and `Esc` to close.
 - **Effort:** M
 

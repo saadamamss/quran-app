@@ -84,7 +84,7 @@ quran-app/
 │   ├── main.js               ← createApp + Pinia + Router
 │   ├── chapters.js           ← 114 surah metadata
 │   ├── router/index.js       ← 3 routes (nested under default layout)
-│   ├── layouts/default.vue   ← app shell (header + sidebar + MushafSlider)
+│   ├── layouts/default.vue   ← app shell (icon rail + collapsible sidebar + full-height MushafSlider)
 │   ├── components/           ← 16 components (≈11 active, incl. OfflinePrep)
 │   ├── stores/               ← 4 stores (2 active, 2 legacy)
 │   ├── services/             ← API wrappers + localPageService, fontService, offlinePackService

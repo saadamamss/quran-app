@@ -16,7 +16,7 @@ flowchart TD
     Q -- skip / finished --> D[router-view]
     P -- yes --> D
     D --> E[layouts/default.vue]
-    E --> F[header + sidebar]
+    E --> F[icon rail + collapsible sidebar]
     E --> G[MushafSlider.vue]
     G --> H["MushafPage.vue × 604 (virtual)"]
     H --> I[localPageService]
@@ -53,7 +53,12 @@ Key idea: **`App.vue` gates the app on the one-time offline pack** (`OfflinePrep
      use on-demand font fetching). On mount it re-applies the persisted theme class (idempotent).
 4. **Router** matches `/` → `layouts/default.vue` (the shell). `<router-view />`, `<AyahModal />`
    and `<AudioPlayer />` only render once `appReady` is true.
-5. **`layouts/default.vue`** builds the header, collapsible sidebar (Surahs / Juz / Bookmarks tabs), and mounts `<MushafSlider />` in the main area.
+5. **`layouts/default.vue`** uses a two-column shell (no top bar): a slim 64px icon **rail** on the
+   right edge (brand mark, sidebar toggle, Suwar / Juz / Bookmarks tabs, theme toggle) and the
+   collapsible 320px **sidebar** (search + tabs + lists). `<MushafSlider />` fills the remaining
+   height as the full-height main area; on mobile the sidebar overlays content over a dim backdrop.
+   The old top header (app title, surah/juz/page status, no-op settings gear) is gone — the page
+   itself already shows surah/juz, and page status lives in the reader.
 
 > ⚠️ **Routing reality:** `default.vue` contains **no `<router-view>`**, so its child routes (`HomeView`, `SurahView`, `BookmarksView`) are never rendered. The app is effectively a single-screen Mushaf reader. See [ISSUES.md](./ISSUES.md#5-routing-is-dead).
 

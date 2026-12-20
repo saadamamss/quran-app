@@ -14,7 +14,7 @@
 | `src/main.js` | ✅ | App bootstrap. | `createApp`, `createPinia`, `router`, `mount('#app')`, `registerSW({ immediate: true })` |
 | `src/App.vue` | ✅ | Root component. Gates the reader on the offline pack, then mounts the router outlet + global overlays. | `<OfflinePrep v-if="!appReady" @done="appReady = true" />`; then `<router-view/>`, `<AyahModal/>`, `<AudioPlayer/>`; applies persisted theme on mount |
 | `src/router/index.js` | ⚠️ | Route table (nested under `DefaultLayout`). Children never render because layout lacks `<router-view>`. | `/` → home, `/surah/:number` → surah, `/bookmarks` → bookmarks |
-| `src/layouts/default.vue` | ✅ | Main app shell. | Header (surah/juz/page status, theme toggle), collapsible sidebar with Surahs/Juz/Bookmarks tabs, `<MushafSlider/>`, mobile overlay |
+| `src/layouts/default.vue` | ✅ | Main app shell (no top bar). | Slim right-edge icon rail (brand, sidebar toggle, Surahs/Juz/Bookmarks, `<ThemeToggle/>`), collapsible sidebar with `<SearchBar/>` + tabs, full-height `<MushafSlider/>`, mobile overlay |
 | `src/assets/main.css` | ⚠️ | Tailwind entry + starter CSS. | `@import './base.css'`; note `body { display:flex }` at ≥1024px (starter leftover) |
 | `src/assets/base.css` | ⚠️ | Tailwind directives + Vue starter palette. | `@tailwind base/components/utilities`, CSS variables, body typography |
 | `src/assets/logo.svg` | 🗑️ | Vue starter asset. | — |
@@ -36,7 +36,7 @@
 | `src/components/SurahList.vue` | List of 114 surahs; jumps to surah start page. | `selectSurah` (uses `FPCh[number-1]`), `isCurrentSurah` |
 | `src/components/JuzList.vue` | List of 30 juz; jumps to start page. | `selectJuz`, `isCurrentJuz` |
 | `src/components/BookmarksList.vue` | Sidebar bookmark cards with delete. | `goToBookmark` (only sets `selectedAyahKey` — does **not** navigate to page) |
-| `src/components/ThemeToggle.vue` | Light/dark switch. | `toggleTheme`, `darkMode` |
+| `src/components/ThemeToggle.vue` | Light/dark switch (styled for the icon rail). | `toggleTheme`, `darkMode`, Arabic `title`/`aria-label` |
 | `src/components/basmalah.vue` | SVG basmalah glyph. | Inline SVG path, `currentColor` |
 
 ### Legacy / unused
