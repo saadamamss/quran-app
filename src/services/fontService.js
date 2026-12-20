@@ -21,6 +21,8 @@
  * `vite.config.js` runtime-caches `/fonts/p*.woff2` with `CacheFirst`, so each
  * font is downloaded once and then served from cache — including offline.
  */
+import offlinePack from './offlinePackService'
+
 const BASE_URL = import.meta.env.BASE_URL || '/'
 const FONT_ROOT = `${BASE_URL.replace(/\/+$/, '')}/fonts`
 const TOTAL_PAGES = 604
@@ -32,7 +34,8 @@ const failed = new Set()
 
 // Pages whose font was loaded before the service worker controlled the page.
 // Their requests never reached the SW cache, so every font the app has touched
-// is re-fetched (from the HTTP cache) once the SW claims the page.
+// is re-fetched (from the HTTP cache) once the SW claims the page. Not needed
+// for fonts read from the offline pack (IndexedDB).
 const pendingPrime = new Set()
 let primeListenerAttached = false
 
@@ -108,9 +111,14 @@ async function ensureFont(page) {
 
   const task = (async () => {
     try {
-      const response = await fetch(fontUrl(n))
-      if (!response.ok) throw new Error(`Font ${n} unavailable (HTTP ${response.status})`)
-      const buffer = await response.arrayBuffer()
+      // Prefer the offline pack (IndexedDB): no network request when prepared.
+      let buffer = await offlinePack.getFont(n)
+      const fromPack = Boolean(buffer)
+      if (!buffer) {
+        const response = await fetch(fontUrl(n))
+        if (!response.ok) throw new Error(`Font ${n} unavailable (HTTP ${response.status})`)
+        buffer = await response.arrayBuffer()
+      }
 
       const face = new FontFace(family(n), buffer, { display: 'block' })
       await face.load()
@@ -124,8 +132,9 @@ async function ensureFont(page) {
       failed.delete(n)
       // If the SW did not control the page when this fetch ran, the bytes are
       // only in the HTTP cache. Re-fetch once the SW takes over so the runtime
-      // cache (and therefore offline) has them.
-      if (!navigator.serviceWorker?.controller) primeWhenControlled(n)
+      // cache (and therefore offline) has them. Fonts from the offline pack are
+      // already stored in IndexedDB and need no SW cache entry.
+      if (!fromPack && !navigator.serviceWorker?.controller) primeWhenControlled(n)
       return true
     } catch {
       failed.add(n)

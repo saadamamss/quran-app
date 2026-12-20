@@ -38,7 +38,7 @@
     <div v-else class="h-full flex flex-col p-2 md:p-4 relative z-10 overflow-hidden">
       <!-- Page Header -->
       <div
-        class="w-full flex justify-between items-center mb-2 md:mb-4 px-4 text-gray-500 dark:text-gray-400"
+        class="w-full flex justify-between items-center mb-2 md:mb-4 max-w-[410px] m-auto text-gray-500 dark:text-gray-400"
         v-if="pageData"
       >
         <div class="flex flex-col items-start">
@@ -55,14 +55,14 @@
       </div>
 
       <!-- Main Mushaf Content with Decorative Border -->
-      <div class="flex-1 flex flex-col items-center justify-center relative min-h-0">
+      <div class="flex-1 flex flex-col items-center justify-center relative min-h-0 w-full max-w-[410px] m-auto">
         <!-- Decorative Border (Visible on Desktop/Larger screens) -->
         <div
-          class="absolute -inset-1 md:-inset-2 border-[8px] md:border-[16px] border-double border-emerald-900/5 dark:border-emerald-100/5 rounded-sm pointer-events-none"
+          class="absolute -inset-1 md:-inset-3 border-[6px] md:border-[12px] border-double border-emerald-900/5 dark:border-emerald-100/5 rounded-sm pointer-events-none"
         ></div>
 
         <div
-          class="page-container w-full max-w-[480px] flex flex-col h-full"
+          class="page-container w-full flex flex-col h-full"
           :class="[
             `page_${pageNumber} p${pageNumber}-v1`,
             [1, 2].includes(pageNumber) ? 'justify-center' : 'justify-between',
@@ -131,12 +131,12 @@
 
             <!-- Hizb/Rub Marker -->
             <div
-              class="absolute hidden lg:flex flex-col items-center justify-center w-10 h-10 -right-14 top-1/2 -translate-y-1/2 opacity-0 group-hover/line:opacity-100 transition-opacity"
+              class="absolute lg:flex flex-col items-center justify-center w-10 h-10 -right-14 top-1/2 -translate-y-1/2"
               :class="{ '-left-14 right-auto': pageNumber % 2 == 0 }"
               v-if="hizbLine === index + 1"
             >
               <div
-                class="text-[7px] font-bold text-emerald-700 dark:text-emerald-400 uppercase tracking-tighter whitespace-nowrap"
+                class="thuluth text-[7px] font-bold text-emerald-700 dark:text-emerald-400 whitespace-nowrap"
               >
                 {{ hizbLabel }}
               </div>
@@ -302,7 +302,7 @@ const wordunhovered = (e) => {
   width: 100%;
   height: 100%;
   position: relative;
-  font-size: clamp(16px, 2.8vh, 24px);
+  font-size: clamp(24px, 3.4vh, 28px);
   user-select: none;
 }
 
@@ -311,7 +311,7 @@ const wordunhovered = (e) => {
 }
 
 .page-container {
-  padding: 10px;
+  padding: 5px;
 }
 
 .word {
@@ -332,7 +332,7 @@ const wordunhovered = (e) => {
 
 @media (max-width: 640px) {
   .mushaf-page {
-    font-size: 18px;
+    font-size: 25.4px;
   }
   .page-container {
     padding: 5px;

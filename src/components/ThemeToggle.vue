@@ -1,7 +1,10 @@
 <template>
   <button
+    type="button"
+    :aria-label="darkMode ? 'التبديل إلى الوضع النهاري' : 'التبديل إلى الوضع الليلي'"
+    :title="darkMode ? 'الوضع النهاري' : 'الوضع الليلي'"
     @click="toggleTheme"
-    class="p-2 rounded-full bg-gray-200 dark:bg-gray-600 hover:bg-gray-300 dark:hover:bg-gray-500 transition-colors"
+    class="flex items-center justify-center w-11 h-11 rounded-xl text-gray-500 dark:text-gray-400 hover:bg-gray-100 dark:hover:bg-gray-800 hover:text-emerald-700 dark:hover:text-emerald-300 transition-colors"
   >
     <svg
       v-if="darkMode"

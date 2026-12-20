@@ -1,17 +1,22 @@
 <template>
-  <router-view />
-  <AyahModal />
-  <AudioPlayer />
+  <template v-if="appReady">
+    <router-view />
+    <AyahModal />
+    <AudioPlayer />
+  </template>
+  <OfflinePrep v-else @done="appReady = true" />
 </template>
 
 <script setup>
-import { onMounted } from 'vue'
-import { RouterLink, RouterView } from 'vue-router'
+import { ref, onMounted } from 'vue'
+import { RouterView } from 'vue-router'
+import OfflinePrep from '@/components/OfflinePrep.vue'
 import AyahModal from '@/components/AyahModal.vue'
 import AudioPlayer from '@/components/AudioPlayer.vue'
 import { useQuranStore } from '@/stores/quranStore'
 
 const store = useQuranStore()
+const appReady = ref(false)
 
 onMounted(() => {
   // Apply persisted theme on startup

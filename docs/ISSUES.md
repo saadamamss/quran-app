@@ -12,8 +12,8 @@
 |----|----------|-------|------|
 | 1 | 🟠 | Missing PWA icons | PWA |
 | 2 | ✅ | Offline reading (fixed in M3) | PWA / data |
-| 3 | ✅ | ~48 MB PWA precache (fixed: fonts on demand) | PWA / perf |
-| 4 | 🟠 | Desktop page navigation off-by-one | Navigation |
+| 3 | ✅ | ~48 MB PWA precache (fixed: fonts on demand + one-time offline pack) | PWA / perf |
+| 4 | ✅ | Desktop page navigation off-by-one (fixed: single-page view, unified slide math) | Navigation |
 | 5 | 🟠 | Routing is dead (no `<router-view>`) | Routing |
 | 6 | 🟠 | Bookmarks cannot jump to the ayah page | Bookmarks |
 | 7 | ✅ | Side effect inside a computed (fixed in M2) | State |
@@ -40,19 +40,28 @@
 - **Now:** page text loads from `public/data/pages/{n}.json` via `localPageService`, and `vite.config.js` includes `json` in `globPatterns`. Build precaches all 604 page files + manifest (~1 MB) plus the fonts, so reading works offline.
 - **Remaining:** audio/tafsir are still cache-on-first-use.
 
-### 3. Precache size — ✅ Fixed (fonts on demand)
+### 3. Precache size — ✅ Fixed (fonts on demand + one-time offline pack)
 - **Was:** `globPatterns` included `woff2`, so all 604 page fonts (~46 MB) were precached at
   install: `precache 1222 entries (49192 KiB)`.
 - **Now:** only the app shell, the 604 page JSON files and the two small header fonts are
-  precached → `615 entries / ~1.77 MB`. Page fonts are fetched on demand
+  precached → `615 entries / ~1.80 MB`. Page fonts are fetched on demand
   (`fontService.ensureFont`) and runtime-cached with `CacheFirst` (1 year), so each font
   downloads once, on first view, then works offline. The bytes are fetched with `fetch()`
   and registered as a `FontFace`, because Chromium's CSS font loader bypasses the service
   worker and failed offline even when the font was cached. `MushafSlider` warms ±1 fonts
   after the swipe settles; only visible pages (±1) load fonts eagerly.
-- **Remaining:** a page never opened still needs its 78 KB font before it can render offline.
-  Optional follow-up: a "download all pages for offline" action for users who want the whole
-  Mushaf available without ever going online.
+- **Offline pack (option for the whole Mushaf):** a first-launch start screen (`OfflinePrep.vue`)
+  offers **تحميل المصحف الآن** — 47 bundles of 13 pages (page JSON + font, ~46.7 MB total,
+  generated into gitignored `public/font-bundles/` by `scripts/pack-resources.mjs`). The download
+  stores all 604 parsed page records + font `ArrayBuffer`s in IndexedDB (`quran-mushaf-pack`),
+  can be paused/resumed (stored bundles are skipped), and resumes after reload from partial state.
+  Once complete, every page — including never-opened ones — reads solely from IndexedDB: **zero
+  page/font network requests**, fully offline. **Skip** keeps the on-demand behavior above.
+  Verified in real Firefox (prep 604/604, online unvisited pages 100/300 zero requests, offline
+  reload pages 42/250/1, pause at 91/604 then resume, partial 591/604 only fetches `b21.bin`).
+- **Remaining (only if the user skips the pack):** a page never opened needs its 78 KB font
+  before it can render offline. A settings action to manage/clear the stored pack is not built
+  yet; clearing is available via DevTools (IndexedDB).
 
 ---
 
@@ -64,12 +73,12 @@
 - **Fix:** Add the 4 assets to `public/` (or generate with a PWA asset tool) and rebuild.
 - **Effort:** S
 
-### 4. Desktop page navigation off-by-one
-- **Evidence:** `quranStore.goToPage(page)` calls `swiperEl.slideTo(page - 1)` and ignores the desktop 2-page offset. `MushafSlider.goToPage(page)` **does** clamp `Math.min(TOTAL_PAGES - 2, page - 1)`.
-- **Symptom:** On ≥1200px screens, jumping from search/juz/bookmarks can show the target page shifted by one.
-- **Cause:** Two divergent navigation implementations.
-- **Fix:** Route all navigation through one method (e.g. store delegates to the slider's `goToPage`, or the slider exposes a `goToPage` that the store calls). Remove the duplicate.
-- **Effort:** S
+### 4. Desktop page navigation off-by-one — ✅ Fixed (single-page view)
+- **Was:** `quranStore.goToPage(page)` called `swiperEl.slideTo(page - 1)` while the ≥1200px
+  desktop spread (`slidesPerView: 2`) needed a clamped `Math.min(TOTAL_PAGES - 2, page - 1)`
+  target in `MushafSlider.goToPage`. Jumping from search/juz/bookmarks could land shifted by one.
+- **Now:** the slider is single-page at every width (`slidesPerView: 1`, no breakpoint, no
+  desktop offset); all navigation uses `slideTo(page - 1)` and jumping lands on the exact page.
 
 ### 5. Routing is dead
 - **Evidence:** `src/layouts/default.vue` has no `<router-view>`. Child routes (`HomeView`, `SurahView`, `BookmarksView`) never mount.
@@ -88,7 +97,7 @@
 - **Now:** the update happens in a `watch` and skips the write when the surah list is unchanged.
 
 ### 10. Settings UI missing; stored settings unused
-- **Evidence:** `settings` stores `translation` and `fontSize`, but nothing reads them. Header gear button has no handler.
+- **Evidence:** `settings` stores `translation` and `fontSize`, but nothing reads them. There is no settings control in the UI (the old header gear was a no-op and was removed with the top bar; the rail has only the theme toggle).
 - **Symptom:** Users can't change translation or font size; dead UI.
 - **Fix:** Build a settings panel (translation picker, font size, theme, reciter) and wire values into `AyahModal` and `MushafPage` font sizing.
 - **Effort:** M
@@ -151,7 +160,7 @@
   wrapper was deleted, so the app never calls the CDN from the browser.
 
 ### 18. Accessibility gaps
-- **Evidence:** Icon-only buttons (header gear, stop, prev/next) lack `aria-label`; clickable `<span>` words aren't keyboard-focusable; modal has no focus trap/Escape handler.
+- **Evidence:** Several icon-only buttons (audio stop, prev/next) lack `aria-label`; the rail buttons are labeled, but clickable `<span>` words aren't keyboard-focusable; modal has no focus trap/Escape handler.
 - **Fix:** Add labels, `tabindex`/`role` or real buttons, focus trap, and `Esc` to close.
 - **Effort:** M
 
@@ -171,7 +180,7 @@
 
 ### Phase 0 — Stabilize (quick wins, ~1 day)
 - [ ] Add PWA icons (#1)
-- [ ] Unify page navigation; fix desktop off-by-one (#4)
+- [x] Unify page navigation; fix desktop off-by-one (#4)
 - [ ] Remove dead files, stores, imports, deps (#8, #9, #15 partial)
 - [ ] Fix `chizb_number` typo (#16)
 - [ ] Remove starter CSS leftovers (#19)
@@ -179,6 +188,7 @@
 ### Phase 1 — Offline & performance (~2–4 days)
 - [x] Precache local page JSON for offline reading (#2)
 - [x] Shrink precache / lazy-load fonts (#3)
+- [x] One-time offline pack: 47 font/page bundles → IndexedDB, progress/pause/resume/skip (#3)
 - [ ] Implement true Swiper virtualization or drop the config (#12)
 - [ ] Cache ayah details in the modal (#20)
 

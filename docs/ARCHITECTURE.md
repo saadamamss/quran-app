@@ -10,13 +10,21 @@
 flowchart TD
     A[index.html] --> B[src/main.js]
     B --> C[App.vue]
-    C --> D[router-view]
+    C --> P{offline pack ready?}
+    P -- checking / no --> Q[OfflinePrep.vue start screen]
+    Q -- download 47 bundles --> R[(IndexedDB: quran-mushaf-pack)]
+    Q -- skip / finished --> D[router-view]
+    P -- yes --> D
     D --> E[layouts/default.vue]
-    E --> F[header + sidebar]
+    E --> F[icon rail + collapsible sidebar]
     E --> G[MushafSlider.vue]
     G --> H["MushafPage.vue × 604 (virtual)"]
     H --> I[localPageService]
-    I --> J[(public/data/pages/N.json)]
+    H --> FS[fontService]
+    I --> R
+    I -. fallback .-> J[(public/data/pages/N.json)]
+    FS --> R
+    FS -. fallback .-> FT[(public/fonts/pN.woff2 via SW cache)]
     C --> K[AyahModal.vue]
     C --> L[AudioPlayer.vue]
     K --> M[(alquran.cloud API)]
@@ -28,7 +36,7 @@ flowchart TD
     K <--> O
 ```
 
-Key idea: **`App.vue` is the only place global overlays mount** (`AyahModal`, `AudioPlayer`), so they persist across page swipes.
+Key idea: **`App.vue` gates the app on the one-time offline pack** (`OfflinePrep.vue`), and is the only place global overlays mount (`AyahModal`, `AudioPlayer`), so they persist across page swipes.
 
 ---
 
@@ -36,9 +44,22 @@ Key idea: **`App.vue` is the only place global overlays mount** (`AyahModal`, `A
 
 1. **`index.html`** runs an inline script *before* Vue mounts: reads `localStorage["quran_app_data_v2"]`, and if `settings.theme === "dark"` adds `.dark` to `<html>` (prevents theme flash). It also declares global `@font-face`s (`surah-name`, `othmani`, `thuluth`).
 2. **`src/main.js`** creates the app, installs Pinia and the router, mounts `#app`.
-3. **`src/App.vue`** renders `<router-view />` plus the two global overlays. On mount it re-applies the persisted theme class (idempotent).
-4. **Router** matches `/` → `layouts/default.vue` (the shell).
-5. **`layouts/default.vue`** builds the header, collapsible sidebar (Surahs / Juz / Bookmarks tabs), and mounts `<MushafSlider />` in the main area.
+3. **`src/App.vue`** refuses to mount the reader until the offline pack has been checked.
+   `OfflinePrep.vue` calls `offlinePackService.getStatus()` (IndexedDB):
+   - **ready** (all 604 pages + fonts stored) → emits `done` immediately; the app mounts and every
+     page reads from IndexedDB with **zero network requests**;
+   - **not ready** → shows the Arabic start/prep screen with **تحميل المصحف الآن** (download 47
+     bundles, ~46.7 MB), **إيقاف مؤقت**, resumable progress, and **تخطي والمتابعة الآن** (skip and
+     use on-demand font fetching). On mount it re-applies the persisted theme class (idempotent).
+4. **Router** matches `/` → `layouts/default.vue` (the shell). `<router-view />`, `<AyahModal />`
+   and `<AudioPlayer />` only render once `appReady` is true.
+5. **`layouts/default.vue`** uses a two-column shell (no top bar): a slim 64px icon **rail** on the
+   right edge (brand mark, sidebar toggle, Suwar / Juz / Bookmarks tabs, theme toggle) and the
+   collapsible 320px **sidebar** (search + tabs + lists). `<MushafSlider />` fills the remaining
+   height edge-to-edge as the full-height main area (no padding or rounded card), showing one
+   page at a time; on mobile the sidebar overlays content over a dim backdrop.
+   The old top header (app title, surah/juz/page status, no-op settings gear) is gone — the page
+   itself already shows surah/juz, and page status lives in the reader.
 
 > ⚠️ **Routing reality:** `default.vue` contains **no `<router-view>`**, so its child routes (`HomeView`, `SurahView`, `BookmarksView`) are never rendered. The app is effectively a single-screen Mushaf reader. See [ISSUES.md](./ISSUES.md#5-routing-is-dead).
 
@@ -53,14 +74,13 @@ This is the most important part to understand.
 `MushafSlider.vue`
 
 - Renders a `Swiper` with **604 slides** (`v-for="(page, index) in 604"`).
-- Responsive: 1 page below `1200px`, **2 pages** (`slidesPerView: 2`, `slidesPerGroup: 2`) at `≥1200px`.
+- Single-page view at every viewport size (`slidesPerView: 1`, `slidesPerGroup: 1`, `spaceBetween: 0`); the Mushaf fills the main area edge-to-edge (no outer padding or rounded card).
 - `rtl: true` so swiping mirrors Arabic reading order.
 - Registers the Swiper instance in `quranStore` via `store.setSwiper()`.
 - On `slide-change`, writes `store.setCurrentPage(activeIndex + 1)`.
 - `isActive(page)` decides which pages are allowed to render content:
-  `currentPage - 1 … currentPage + 1` on every viewport (±1 covers the two-page
-  desktop spread plus one neighbour). Every active page loads a ~78 KB glyph
-  font, so a wider window would download fonts the reader never sees.
+  `currentPage - 1 … currentPage + 1` (visible page plus one preloaded neighbour each side).
+  Every active page loads a ~78 KB glyph font, but only the current page is visible.
 - The `Virtual` module is *imported and passed to Swiper*, but slides are still produced by `v-for`, so virtualization is **not actually active**. Rendering is limited only by `MushafPage`'s `v-if="isActive || isPreloaded"`.
 
 ### 3.2 Page → precomputed lines
@@ -71,37 +91,51 @@ This is the most important part to understand.
 sequenceDiagram
     participant S as MushafSlider
     participant P as MushafPage
+    participant I as offlinePackService (IndexedDB)
     participant L as localPageService
     participant D as /data/pages/N.json
+    participant F as fontService
     participant St as quranStore
 
     S->>P: :page-number, :active=true
-    P->>F: ensureFont(N)  (inject @font-face, await document.fonts)
-    P->>L: loadPage(N)
-    L->>D: GET (memoized + in-flight dedupe)
-    D-->>L: { page, juz, surahs, lines: [...] }
-    F-->>P: font ready
+    par page JSON
+        P->>L: loadPage(N)
+        L->>I: getPage(N)
+        opt not in offline pack
+            L->>D: GET (memoized + SW precache)
+        end
+        D-->>L: { page, juz, surahs, lines: [...] }
+    and page font
+        P->>F: ensureFont(N)
+        F->>I: getFont(N)
+        opt not in offline pack
+            F->>F: fetch /fonts/p{N}.woff2 (SW CacheFirst)
+        end
+        F->>F: new FontFace(bytes).load() + document.fonts.add
+    end
     L-->>P: pageData
+    F-->>P: font ready
     P->>St: setPageFirstVerseKey(N, pageData.firstVerse)
     P-->>S: render pageData.lines with p{N} font
 ```
 
 **Step-by-step:**
 
-1. **Font loading** — `fontService.ensureFont(N)` fetches `/fonts/p{N}.woff2` with the page's
-   `fetch()` (so the request goes through the service worker's `CacheFirst` rule), builds a
-   `FontFace` from those bytes, awaits `face.load()`, and adds it to `document.fonts`. It also
-   injects a single rule, `.p{N}-v1 { font-family: 'p{N}-v1' }`, for the page container.
-   This is deliberate: Chromium's CSS font loader does **not** reliably route font requests
-   through the service worker — the request bypasses the SW cache and fails offline with
-   `net::ERR_FAILED` even when the font is cached. Fetching the bytes through `fetch()` makes
-   the SW cache authoritative, so a font renders offline once it has been seen.
+1. **Font loading** — `fontService.ensureFont(N)` first tries `offlinePackService.getFont(N)`
+   (IndexedDB). If absent (prep skipped / not finished) it fetches `/fonts/p{N}.woff2` with the
+   page's own `fetch()` so the request goes through the service worker's `CacheFirst` rule, builds a
+   `FontFace` from the bytes, awaits `face.load()`, and adds it to `document.fonts`. It also injects
+   a single rule, `.p{N}-v1 { font-family: 'p{N}-v1' }`, for the page container.
+   Fetching the bytes with `fetch()` + `FontFace` is deliberate: Chromium's CSS font loader does
+   **not** reliably route font requests through the service worker — the request bypasses the SW
+   cache and fails offline with `net::ERR_FAILED` even when the font is cached. With the offline
+   pack, the font never touches the network at all.
    **The page is not painted until `ensureFont` resolves**: the glyphs are private-use
    codepoints, so rendering with a fallback font would show garbage symbols instead of Arabic.
    The page container gets classes `page_{N} p{N}-v1`.
-2. **Load** — `localPageService.loadPage(N)` fetches the small local JSON
-   (`public/data/pages/N.json`), caches it in memory, and dedupes concurrent requests.
-   No network API call is needed for text.
+2. **Load** — `localPageService.loadPage(N)` first tries `offlinePackService.getPage(N)`
+   (IndexedDB), then falls back to fetching `/data/pages/N.json`. Results are cached in memory and
+   concurrent requests are deduped. No network API call is needed for text.
 3. **Store first verse** — `quranStore.setPageFirstVerseKey(N, pageData.firstVerse)` powers the "listen to page" button.
 4. **Render** — `pageData.lines` is already ordered and typed (`words` / `basmalah` / `surah`),
    with per-line `center` flags. No runtime grouping or gap-filling.
@@ -110,11 +144,26 @@ sequenceDiagram
    `audioStore.currentAyahKey` (green glow) and `quranStore.selectedAyahKey` (amber underline).
 6. **Hizb marker** — `pageData.hizbLine` / `pageData.hizbLabel` / `pageData.hizb` drive the marker.
 
-**Font economics:** 604 page fonts × ~78 KB ≈ **46 MB**. They are *not* precached. The
-service worker runtime-caches `/fonts/p*.woff2` with `CacheFirst` (1 year), so each font is
-downloaded once on first view of its page and then works offline. `MushafSlider` warms the
-next/previous page fonts after the swipe settles (±1), and only the visible pages (±1) load
-fonts eagerly — a wide-screen view costs ~3 fonts (~230 KB), not 7.
+**Font economics:** 604 page fonts × ~78 KB ≈ **46 MB**. They are *not* precached by the service
+worker. There are two ways they reach the reader:
+
+- **Offline pack (one-time prep screen, default ask at first launch):** `scripts/pack-resources.mjs`
+  packs 13 pages per bundle — page JSON + font bytes — into **47 bundles** (`b1.bin … b47.bin`,
+  ~46.7 MB total, generated into gitignored `public/font-bundles/` on `predev`/`prebuild`).
+  `offlinePackService.downloadPack()` downloads the missing bundles (2 concurrent, retries,
+  abortable), verifies every bundle, and stores each page's parsed JSON in the IDB `pages` store
+  and font `ArrayBuffer` in `fonts` (one atomic transaction per bundle; resume skips stored
+  bundles). `meta.version` guards against stale data after a format/data change. After the pack
+  completes, all 604 pages come from IndexedDB — unvisited pages included, fully offline, with zero
+  page/font network requests.
+- **Skip / on-demand:** each font is fetched on first view of its page and runtime-cached by the
+  service worker (`CacheFirst`, 1 year). `MushafSlider` warms the next/previous page fonts after
+  the swipe settles (±1), and only visible pages (±1) load fonts eagerly — a wide-screen view costs
+  ~3 fonts (~230 KB), not 7. Skipping keeps page requests on demand; a never-opened page needs its
+  font download before it can render offline.
+
+`public/data/pages/*.json` stays the committed source dataset; bundles are derived and never
+committed. See [PAGE_DATA_PIPELINE.md](./PAGE_DATA_PIPELINE.md#fonts-m4--offline-pack).
 
 Generation rules and schema: [PAGE_DATA_PIPELINE.md](./PAGE_DATA_PIPELINE.md).
 
@@ -240,15 +289,26 @@ the service worker.
 - **Precache** (`globPatterns`): `js, css, html, ico, png, svg, ttf, json` plus the two small
   header fonts (`sura_names.woff2`, `UthmanicHafs1Ver18.woff2`). This includes **all 604 page
   JSON files + manifest** → build reports **615 entries / ~1.77 MB**. The 604 page fonts are
-  deliberately excluded (`globIgnores` also drops two unused KFGQPC `.ttf` files).
+  deliberately excluded (`globIgnores` also drops two unused KFGQPC `.ttf` files), and so are the
+  generated `.bin` bundles (they are fetched once by the prep screen, then stored in IndexedDB).
 - **Runtime caching:**
-  - `/fonts/p*.woff2` → `CacheFirst`, 604 entries, 1 year → each page font is fetched **once**,
-    on first view of that page, and then works offline.
+  - `/fonts/p*.woff2` → `CacheFirst`, 604 entries, 1 year → fallback when the user skips the
+    offline pack: each page font is fetched **once**, on first view of that page, and then works
+    offline.
   - `api.alquran.cloud/v1/*` → `CacheFirst`, 500 entries, 30 days.
   - `cdn.islamic.network/quran/audio/*` → `CacheFirst`, 100 entries, 7 days.
-- **Offline:** page text + app shell are precached; fonts are cached per page as they are read.
-  A page you have opened before works fully offline. A page you have **never** opened needs one
-  78 KB font download, so offline it shows a retry message. Audio/tafsir remain cache-on-first-use.
+- **IndexedDB pack (`quran-mushaf-pack`):** stores `pages` (parsed page JSON, keyed by page),
+  `fonts` (`ArrayBuffer` woff2 bytes, keyed by page), and `meta` (`version`). `getFont` accepts
+  cross-realm `ArrayBuffer`s (Firefox IDB values fail `instanceof ArrayBuffer`).
+- **Offline:**
+  - After the prep screen completes: app shell + all 604 page JSONs + fonts are on the device;
+    any page (even never opened) renders fully offline with zero network requests. **Verified in
+    real Firefox**: fresh prep → 604/604 IDB, pages 100/300 zero page/font requests; reload with
+    preview server killed → renders pages 42/250/1 offline. Pause at 91/604 → resume to 604;
+    deleting one bundle (591/604) → reload → resume fetches only that bundle (`b21.bin`).
+  - If the user skips: page text + app shell are precached; fonts are cached per page as they are
+    read. A page opened before works offline; a page **never** opened needs its 78 KB font
+    download and offline shows a retry message. Audio/tafsir remain cache-on-first-use.
 - **Missing icons:** manifest references `pwa-192x192.png`, `pwa-512x512.png`; `includeAssets` references `apple-touch-icon.png`, `masked-icon.svg`. None exist in `public/`.
 
 ---
@@ -257,7 +317,7 @@ the service worker.
 
 | Decision | Benefit | Cost |
 |----------|---------|------|
-| One font per page | Pixel-faithful Madinah layout | 604 font files (~46 MB), loaded on demand and runtime-cached |
+| One font per page | Pixel-faithful Madinah layout | 604 font files (~46 MB), bundled into 47 packs for the one-time offline prep, else loaded on demand and runtime-cached |
 | Precomputed per-page JSON | No runtime grouping, instant render, offline-ready | ~1 MB generated data committed; regenerate on rule changes |
 | Manual localStorage | Simple, explicit | Boilerplate; easy to forget a setter |
 | Swiper over CSS scroll | Smooth RTL page flipping | 604 slide nodes; virtual module unused |
