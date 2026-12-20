@@ -56,7 +56,8 @@ Key idea: **`App.vue` gates the app on the one-time offline pack** (`OfflinePrep
 5. **`layouts/default.vue`** uses a two-column shell (no top bar): a slim 64px icon **rail** on the
    right edge (brand mark, sidebar toggle, Suwar / Juz / Bookmarks tabs, theme toggle) and the
    collapsible 320px **sidebar** (search + tabs + lists). `<MushafSlider />` fills the remaining
-   height as the full-height main area; on mobile the sidebar overlays content over a dim backdrop.
+   height edge-to-edge as the full-height main area (no padding or rounded card), showing one
+   page at a time; on mobile the sidebar overlays content over a dim backdrop.
    The old top header (app title, surah/juz/page status, no-op settings gear) is gone — the page
    itself already shows surah/juz, and page status lives in the reader.
 
@@ -73,14 +74,13 @@ This is the most important part to understand.
 `MushafSlider.vue`
 
 - Renders a `Swiper` with **604 slides** (`v-for="(page, index) in 604"`).
-- Responsive: 1 page below `1200px`, **2 pages** (`slidesPerView: 2`, `slidesPerGroup: 2`) at `≥1200px`.
+- Single-page view at every viewport size (`slidesPerView: 1`, `slidesPerGroup: 1`, `spaceBetween: 0`); the Mushaf fills the main area edge-to-edge (no outer padding or rounded card).
 - `rtl: true` so swiping mirrors Arabic reading order.
 - Registers the Swiper instance in `quranStore` via `store.setSwiper()`.
 - On `slide-change`, writes `store.setCurrentPage(activeIndex + 1)`.
 - `isActive(page)` decides which pages are allowed to render content:
-  `currentPage - 1 … currentPage + 1` on every viewport (±1 covers the two-page
-  desktop spread plus one neighbour). Every active page loads a ~78 KB glyph
-  font, so a wider window would download fonts the reader never sees.
+  `currentPage - 1 … currentPage + 1` (visible page plus one preloaded neighbour each side).
+  Every active page loads a ~78 KB glyph font, but only the current page is visible.
 - The `Virtual` module is *imported and passed to Swiper*, but slides are still produced by `v-for`, so virtualization is **not actually active**. Rendering is limited only by `MushafPage`'s `v-if="isActive || isPreloaded"`.
 
 ### 3.2 Page → precomputed lines

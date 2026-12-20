@@ -153,11 +153,11 @@
 
     <!-- Main Content -->
     <main
-      class="flex-1 min-w-0 overflow-hidden bg-gray-50 dark:bg-gray-950 flex items-center justify-center p-0 md:p-2 lg:p-4 transition-all duration-300"
+      class="flex-1 min-w-0 overflow-hidden bg-gray-50 dark:bg-gray-950 flex items-center justify-center transition-all duration-300"
       :class="{ 'pb-24 md:pb-28': audioStore.currentAyahKey || audioStore.isPlaying }"
     >
       <div
-        class="w-full h-full max-w-full mx-auto bg-white dark:bg-gray-900 shadow-2xl rounded-xl overflow-hidden relative"
+        class="w-full h-full max-w-full mx-auto bg-white dark:bg-gray-900 overflow-hidden relative"
       >
         <MushafSlider />
       </div>

@@ -9,7 +9,6 @@
     :mousewheel="false"
     :keyboard="true"
     :initial-slide="initialSlide"
-    :breakpoints="breakpoints"
     :virtual="virtualOptions"
     @swiper="onSwiperInit"
     @slide-change="onSlideChange"
@@ -26,7 +25,7 @@
 </template>
 
 <script setup>
-import { ref, computed, onMounted, onUnmounted } from 'vue'
+import { ref, computed, onUnmounted } from 'vue'
 import { Swiper, SwiperSlide } from 'swiper/vue'
 import { Virtual, Mousewheel, Keyboard } from 'swiper/modules'
 import 'swiper/css'
@@ -47,34 +46,12 @@ const initialSlide = computed(() => {
   const page = Number(store.currentPage) || 1
   return page - 1
 })
-const windowWidth = ref(window.innerWidth)
-
-// Responsive settings
-const slidesPerView = ref(1)
-const slidesPerGroup = ref(1) // Added slidesPerGroup
-const spaceBetween = ref(0)
-
-// Breakpoints configuration
-const breakpoints = ref({
-  // When window width is >= 1200px
-  1200: {
-    slidesPerView: 2,
-    slidesPerGroup: 2, // Slide 2 at a time in desktop view
-    spaceBetween: 20,
-  },
-})
-
-// Update responsive settings when window resizes
-const handleResize = () => {
-  windowWidth.value = window.innerWidth
-}
-
-onMounted(() => {
-  window.addEventListener('resize', handleResize)
-})
+// Single-page reader at every viewport size
+const slidesPerView = 1
+const slidesPerGroup = 1
+const spaceBetween = 0
 
 onUnmounted(() => {
-  window.removeEventListener('resize', handleResize)
   clearTimeout(fontPreloadTimer)
 })
 
@@ -88,11 +65,10 @@ const virtualOptions = ref({
 // All slides (virtual)
 const virtualSlides = computed(() => Array.from({ length: TOTAL_PAGES }, (_, i) => i))
 
-// Check if a slide should be considered active (rendered + font loaded).
-// Keep this to the visible pages (+/-1 covers the 2-page desktop spread):
-// every active page loads its own ~78 KB glyph font, so a wider window would
-// download several fonts before the reader sees them. Neighbouring JSON is
-// preloaded separately by preloadAround().
+// Check if a slide should be rendered/preloaded (font loaded).
+// The visible page plus its immediate neighbours are kept active so the next
+// swipe is ready; every active page loads its own ~78 KB glyph font.
+// Neighbouring JSON is preloaded separately by preloadAround().
 const isActive = (pageNumber) => {
   return [currentPage.value - 1, currentPage.value, currentPage.value + 1].includes(pageNumber)
 }
@@ -123,21 +99,7 @@ const onSwiperInit = (swiperInstance) => {
 // Handle page change
 const onSlideChange = () => {
   if (swiper.value) {
-    // For 2-slide view, we need to handle the active index differently
-    if (windowWidth.value >= 1200) {
-      // In 2-slide view, activeIndex represents the first visible slide
-      store.setCurrentPage(swiper.value.activeIndex + 1)
-
-      // Ensure we don't go past the last page
-      if (currentPage.value >= TOTAL_PAGES - 1) {
-        store.setCurrentPage(TOTAL_PAGES - 1)
-        swiper.value.slideTo(TOTAL_PAGES - 2) // Adjust to show last two pages
-      }
-    } else {
-      // Single slide view - normal behavior
-      store.setCurrentPage(swiper.value.activeIndex + 1)
-    }
-
+    store.setCurrentPage(swiper.value.activeIndex + 1)
     preloadAround(currentPage.value)
   }
 }
@@ -158,10 +120,7 @@ const slideNext = () => {
 const goToPage = (page) => {
   page = Math.max(1, Math.min(TOTAL_PAGES, page))
   if (swiperEl.value && page !== currentPage.value) {
-    // For 2-slide view, adjust the target slide to show the requested page properly
-    const targetSlide =
-      windowWidth.value >= 1200 ? Math.max(0, Math.min(TOTAL_PAGES - 2, page - 1)) : page - 1
-    swiperEl.value.$el.swiper.slideTo(targetSlide)
+    swiperEl.value.$el.swiper.slideTo(page - 1)
   }
 }
 </script>
@@ -180,12 +139,5 @@ const goToPage = (page) => {
   background-color: #f5f2e9;
   color: #666;
   font-size: 1.2rem;
-}
-
-/* Adjust spacing between slides in desktop view */
-@media (min-width: 1200px) {
-  .mushaf-swiper {
-    padding: 0 2rem;
-  }
 }
 </style>

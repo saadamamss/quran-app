@@ -111,7 +111,6 @@ npm install --no-save @rollup/rollup-linux-x64-gnu@4.44.0
 | Word click doesn't open modal | `selectedAyahKey` not set / modal hidden | `quranStore.selectedAyahKey`; `AyahModal` `v-if` |
 | Audio won't start | Autoplay policy / API failure | Console; `audioStore.loading`; `data.data.audio` |
 | Audio plays wrong reciter | Reciter id invalid | `audioStore.reciter`; API response |
-| Jump lands one page off (desktop) | Duplicate navigation logic | `quranStore.goToPage` vs `MushafSlider.goToPage` ([ISSUES #4](./ISSUES.md#4-desktop-page-navigation-off-by-one)) |
 | Theme flashes on load | Persisted key mismatch | `index.html` reads `quran_app_data_v2` |
 | PWA won't install | Missing icons | `public/pwa-*.png`, manifest |
 | Offline page fails | Page API not cached | `vite.config.js` runtimeCaching ([ISSUES #2](./ISSUES.md#2-offline-reading-broken-for-uncached-pages)) |
@@ -144,7 +143,7 @@ Use this before shipping a change:
 - [ ] Reload while partially downloaded: start screen shows stored count and resumes only missing bundles.
 - [ ] **تخطي والمتابعة الآن**: app opens, pages load with per-page font/JSON requests, IndexedDB stays empty (0/0).
 - [ ] Swipe/arrow to next/previous page; page number updates in header.
-- [ ] On desktop (≥1200px), two pages show; navigation from Surah/Juz lands correctly.
+- [ ] On desktop and mobile, one full-bleed page shows (no padding/rounded frame); navigation from Surah/Juz lands on the exact page.
 - [ ] Surah list → jumps to correct start page.
 - [ ] Juz list → jumps to correct start page.
 - [ ] Page header shows juz + surah; basmalah/surah headers appear correctly.
@@ -185,7 +184,7 @@ Use this before shipping a change:
 If you're new and want to help, these are high-value and low-risk:
 
 1. **Add PWA icons** → fixes install. ([ISSUES #1](./ISSUES.md#1-missing-pwa-icons))
-2. **Unify `goToPage`** → fixes desktop jumps. ([ISSUES #4](./ISSUES.md#4-desktop-page-navigation-off-by-one))
+2. **Unify `goToPage`** → ✅ Done with the single-page view (ISSUES #4).
 3. **Delete dead files** (`SideNav`, `MushafDisplay`, `Ayah`, `AyahDisplay`, `views/*`, `counter.js`, `bookmarks.js`) and unused imports/deps. ([ISSUES #8](./ISSUES.md#8-dead-files-with-latent-errors), [#9](./ISSUES.md#9-duplicate-bookmark-stores-and-unused-deps))
 4. **Runtime-cache the page API** → real offline support. ([ISSUES #2](./ISSUES.md#2-offline-reading-broken-for-uncached-pages))
 5. **Add Vitest** for the pure logic (next/prev ayah, line grouping, juz lookup). ([ISSUES #11](./ISSUES.md#11-no-tests-lint-or-type-checking))

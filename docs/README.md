@@ -36,7 +36,7 @@ A **Vue 3 + Vite** web app that renders the **Madinah Mushaf** (Hafs narration) 
 |------|-------|
 | Production build | ✅ Passes (`vite build`, ~7 s) |
 | Reading / page navigation | ✅ Working |
-| Desktop 2-page view | ✅ Working (with an off-by-one navigation caveat) |
+| Single-page view | ✅ Working |
 | Audio playback + continuous mode | ✅ Working |
 | Translation / tafsir modal | ✅ Working |
 | Bookmarks | ⚠️ Works, but cannot jump to the ayah's page |

@@ -29,7 +29,7 @@
 |---------|--------|-------|-------|
 | Render 604-page Mushaf | ✅ Working | `MushafSlider`, `MushafPage` | Precomputed lines from local JSON; per-page fonts |
 | RTL page swiping | ✅ Working | `MushafSlider` | Swiper `rtl: true` |
-| Desktop 2-page spread | ✅ Working | `MushafSlider` breakpoint `1200` | Navigation from other components can land off-by-one (see ISSUES) |
+| Single-page reader | ✅ Working | `MushafSlider` | One page at every width (`slidesPerView: 1`); full-bleed main with no padding or rounded card |
 | Page persistence | ✅ Working | `quranStore.currentPage` | Restored on reload; initial slide = page − 1 |
 | Surah navigation | ✅ Working | `SurahList` + `FPCH` | Jumps to surah start page |
 | Juz navigation | ✅ Working | `JuzList` + `JUZ` | Jumps to juz start page |
@@ -112,7 +112,6 @@
 | Risk | Severity | Link |
 |------|----------|------|
 | Skipped prep: unread pages need one font fetch (78 KB) before offline use | Low | [ISSUES #3](./ISSUES.md#3-precache-size) |
-| Desktop page-jump off-by-one | Medium | [ISSUES #4](./ISSUES.md#4-desktop-page-navigation-off-by-one) |
 | Missing PWA icons | Medium | [ISSUES #1](./ISSUES.md#1-missing-pwa-icons) |
 | Dead routes / views | Medium | [ISSUES #5](./ISSUES.md#5-routing-is-dead) |
 | Bookmark cannot jump to page | Medium | [ISSUES #6](./ISSUES.md#6-bookmarks-cannot-jump-to-the-ayah-page) |
@@ -127,7 +126,7 @@ The **core reading experience is solid and the build is healthy**. The one-time 
 lets a reader download all 47 font/page bundles once into IndexedDB and then read every page
 (including never-opened ones) fully offline with zero network requests; pause/resume, partial
 resume and skip-to-on-demand were verified in Firefox. The main work ahead is:
-1. Fix navigation consistency (desktop page jumps, bookmark jumps).
+1. Fix navigation consistency (bookmark jumps).
 2. Remove dead code and consolidate stores.
 3. Add tests/lint and a settings UI (including a way to re-open/clear the offline pack).
 

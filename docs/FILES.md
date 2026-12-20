@@ -14,7 +14,7 @@
 | `src/main.js` | ✅ | App bootstrap. | `createApp`, `createPinia`, `router`, `mount('#app')`, `registerSW({ immediate: true })` |
 | `src/App.vue` | ✅ | Root component. Gates the reader on the offline pack, then mounts the router outlet + global overlays. | `<OfflinePrep v-if="!appReady" @done="appReady = true" />`; then `<router-view/>`, `<AyahModal/>`, `<AudioPlayer/>`; applies persisted theme on mount |
 | `src/router/index.js` | ⚠️ | Route table (nested under `DefaultLayout`). Children never render because layout lacks `<router-view>`. | `/` → home, `/surah/:number` → surah, `/bookmarks` → bookmarks |
-| `src/layouts/default.vue` | ✅ | Main app shell (no top bar). | Slim right-edge icon rail (brand, sidebar toggle, Surahs/Juz/Bookmarks, `<ThemeToggle/>`), collapsible sidebar with `<SearchBar/>` + tabs, full-height `<MushafSlider/>`, mobile overlay |
+| `src/layouts/default.vue` | ✅ | Main app shell (no top bar). | Slim right-edge icon rail (brand, sidebar toggle, Surahs/Juz/Bookmarks, `<ThemeToggle/>`), collapsible sidebar with `<SearchBar/>` + tabs, full-bleed `<MushafSlider/>` (no padding/radius), mobile overlay |
 | `src/assets/main.css` | ⚠️ | Tailwind entry + starter CSS. | `@import './base.css'`; note `body { display:flex }` at ≥1024px (starter leftover) |
 | `src/assets/base.css` | ⚠️ | Tailwind directives + Vue starter palette. | `@tailwind base/components/utilities`, CSS variables, body typography |
 | `src/assets/logo.svg` | 🗑️ | Vue starter asset. | — |
@@ -28,7 +28,7 @@
 | File | Purpose | Key functions / notes |
 |------|---------|----------------------|
 | `src/components/OfflinePrep.vue` | **Start / prep screen.** Checks the offline pack; if not ready shows download / resume / skip UI with progress, pause, retry and completion states. | `startDownload` (AbortController + `offlinePackService.downloadPack`), `pauseDownload`, `finish` (emits `done`; also used by skip), status/phase refs, Arabic progress copy |
-| `src/components/MushafSlider.vue` | Swiper of 604 pages. | `onSwiperInit` (registers swiper in store), `onSlideChange` (writes `currentPage`), `isActive(page)` (render window), `goToPage` (local, desktop-aware), breakpoint `1200` → 2 pages |
+| `src/components/MushafSlider.vue` | Swiper of 604 pages, one visible page at every width. | `onSwiperInit` (registers swiper in store), `onSlideChange` (writes `currentPage = activeIndex + 1`), `isActive(page)` (current ±1 render/preload window), `goToPage` (`slideTo(page - 1)`) |
 | `src/components/MushafPage.vue` | **Core renderer.** Loads the precomputed page JSON, injects the page font, renders `pageData.lines`. | `loadFont`, `loadPageData`, `lines`/`surahs`/`juzName`/`hizbLine`/`hizbLabel`/`hizbNumber` computeds, `wordhovered/wordunhovered` (className-based highlight) |
 | `src/components/AudioPlayer.vue` | Bottom playback bar + reciter picker + continuous toggle. Also a floating "listen to page" button. | `startPlayback` (selected ayah → else first verse of page), `currentSurahName`, `currentReciterName` |
 | `src/components/AyahModal.vue` | Ayah detail sheet: Arabic, English translation, Muyassar tafsir, listen, bookmark. | `fetchAyahDetails` (3 API calls), `toggleAudio`, `toggleBookmark`, `isBookmarked`, `activeTab` |

@@ -13,7 +13,7 @@
 | 1 | 🟠 | Missing PWA icons | PWA |
 | 2 | ✅ | Offline reading (fixed in M3) | PWA / data |
 | 3 | ✅ | ~48 MB PWA precache (fixed: fonts on demand + one-time offline pack) | PWA / perf |
-| 4 | 🟠 | Desktop page navigation off-by-one | Navigation |
+| 4 | ✅ | Desktop page navigation off-by-one (fixed: single-page view, unified slide math) | Navigation |
 | 5 | 🟠 | Routing is dead (no `<router-view>`) | Routing |
 | 6 | 🟠 | Bookmarks cannot jump to the ayah page | Bookmarks |
 | 7 | ✅ | Side effect inside a computed (fixed in M2) | State |
@@ -73,12 +73,12 @@
 - **Fix:** Add the 4 assets to `public/` (or generate with a PWA asset tool) and rebuild.
 - **Effort:** S
 
-### 4. Desktop page navigation off-by-one
-- **Evidence:** `quranStore.goToPage(page)` calls `swiperEl.slideTo(page - 1)` and ignores the desktop 2-page offset. `MushafSlider.goToPage(page)` **does** clamp `Math.min(TOTAL_PAGES - 2, page - 1)`.
-- **Symptom:** On ≥1200px screens, jumping from search/juz/bookmarks can show the target page shifted by one.
-- **Cause:** Two divergent navigation implementations.
-- **Fix:** Route all navigation through one method (e.g. store delegates to the slider's `goToPage`, or the slider exposes a `goToPage` that the store calls). Remove the duplicate.
-- **Effort:** S
+### 4. Desktop page navigation off-by-one — ✅ Fixed (single-page view)
+- **Was:** `quranStore.goToPage(page)` called `swiperEl.slideTo(page - 1)` while the ≥1200px
+  desktop spread (`slidesPerView: 2`) needed a clamped `Math.min(TOTAL_PAGES - 2, page - 1)`
+  target in `MushafSlider.goToPage`. Jumping from search/juz/bookmarks could land shifted by one.
+- **Now:** the slider is single-page at every width (`slidesPerView: 1`, no breakpoint, no
+  desktop offset); all navigation uses `slideTo(page - 1)` and jumping lands on the exact page.
 
 ### 5. Routing is dead
 - **Evidence:** `src/layouts/default.vue` has no `<router-view>`. Child routes (`HomeView`, `SurahView`, `BookmarksView`) never mount.
@@ -180,7 +180,7 @@
 
 ### Phase 0 — Stabilize (quick wins, ~1 day)
 - [ ] Add PWA icons (#1)
-- [ ] Unify page navigation; fix desktop off-by-one (#4)
+- [x] Unify page navigation; fix desktop off-by-one (#4)
 - [ ] Remove dead files, stores, imports, deps (#8, #9, #15 partial)
 - [ ] Fix `chizb_number` typo (#16)
 - [ ] Remove starter CSS leftovers (#19)
