@@ -7,6 +7,7 @@
         'border-l-4 border-black/5': pageNumber % 2 === 0,
       },
       { 'tasmee-mode': tasmeeActive },
+      { 'tasmee-picking': tasmeeActive && tasmeeStore.pickingStart },
     ]"
     v-if="isActive || isPreloaded"
   >
@@ -127,7 +128,7 @@
                   :title="tasmeeActive ? wordTitle(index, runIndex, wordIndex) : undefined"
                   @mouseover="wordhovered"
                   @mouseleave="wordunhovered"
-                  @click.stop="onWordClick($event, run[0])"
+                  @click.stop="onWordClick($event, run[0], index, runIndex, wordIndex)"
                 >
                   {{ text }}
                 </span>
@@ -262,26 +263,37 @@ const glyphWordMap = computed(() => {
   return map
 })
 
-function wordVerdict(lineIndex, runIndex, wordIndex) {
+function mappedFlatIndices(lineIndex, runIndex, wordIndex) {
   const map = glyphWordMap.value
   if (!map) return null
   const mapped = map.get(`${lineIndex}:${runIndex}:${wordIndex}`)
   if (mapped === null || mapped === undefined) return null
-  const indices = Array.isArray(mapped) ? mapped : [mapped]
+  return Array.isArray(mapped) ? mapped : [mapped]
+}
+
+function wordVerdict(lineIndex, runIndex, wordIndex) {
+  const indices = mappedFlatIndices(lineIndex, runIndex, wordIndex)
+  if (!indices) return null
+  const offset = tasmeeStore.startWordIndex
   const results = tasmeeStore.results
+  let anyActive = false
   let anyErr = false
   let anyMut = false
   let mutMatched = true
   let anyPending = false
-  for (const index of indices) {
-    const r = results[index]
-    if (!r || r.state === 'pending') anyPending = true
+  for (const flatIndex of indices) {
+    if (flatIndex < offset) continue
+    const r = results[flatIndex - offset]
+    if (!r) continue
+    anyActive = true
+    if (r.state === 'pending') anyPending = true
     else if (r.state === 'err') anyErr = true
     else if (r.state === 'mutashabih') {
       anyMut = true
       if (!r.matched) mutMatched = false
     }
   }
+  if (!anyActive) return null
   if (anyErr) return { state: 'err' }
   if (anyMut) return { state: 'mutashabih', matched: mutMatched }
   if (anyPending) return { state: 'pending' }
@@ -289,20 +301,38 @@ function wordVerdict(lineIndex, runIndex, wordIndex) {
 }
 
 function wordClass(lineIndex, runIndex, wordIndex) {
+  const indices = mappedFlatIndices(lineIndex, runIndex, wordIndex)
+  if (!indices) return ''
+  if (tasmeeStore.pickingStart && tasmeeStore.canChooseStart) {
+    return indices.includes(tasmeeStore.startWordIndex)
+      ? 'tasmee-start-candidate tasmee-start-word'
+      : 'tasmee-start-candidate'
+  }
   const verdict = wordVerdict(lineIndex, runIndex, wordIndex)
-  if (!verdict) return ''
-  if (verdict.state === 'pending') {
-    return tasmeeStore.phase === 'review' ? 'tasmee-review-pending' : 'tasmee-masked'
+  let cls = ''
+  if (verdict) {
+    if (verdict.state === 'pending') {
+      cls = tasmeeStore.phase === 'review' ? 'tasmee-review-pending' : 'tasmee-masked'
+    } else if (verdict.state === 'ok') {
+      cls = 'tasmee-ok'
+    } else if (verdict.state === 'err') {
+      cls = 'tasmee-err'
+    } else if (verdict.state === 'mutashabih') {
+      cls = verdict.matched ? 'tasmee-mutashabih' : 'tasmee-mutashabih tasmee-mut-miss'
+    }
   }
-  if (verdict.state === 'ok') return 'tasmee-ok'
-  if (verdict.state === 'err') return 'tasmee-err'
-  if (verdict.state === 'mutashabih') {
-    return verdict.matched ? 'tasmee-mutashabih' : 'tasmee-mutashabih tasmee-mut-miss'
+  if (indices.includes(tasmeeStore.startWordIndex)) {
+    cls = cls ? `${cls} tasmee-start-word` : 'tasmee-start-word'
   }
-  return ''
+  return cls
 }
 
 function wordTitle(lineIndex, runIndex, wordIndex) {
+  if (tasmeeStore.pickingStart && tasmeeStore.canChooseStart) {
+    return mappedFlatIndices(lineIndex, runIndex, wordIndex)
+      ? 'اضغط للبدء من هنا'
+      : undefined
+  }
   const verdict = wordVerdict(lineIndex, runIndex, wordIndex)
   if (!verdict) return undefined
   switch (verdict.state) {
@@ -404,8 +434,14 @@ watch(
   { immediate: true },
 )
 
-const onWordClick = (event, verseKey) => {
-  if (tasmeeActive.value) return
+const onWordClick = (event, verseKey, lineIndex, runIndex, wordIndex) => {
+  if (tasmeeActive.value) {
+    if (!tasmeeStore.pickingStart || !tasmeeStore.canChooseStart) return
+    const indices = mappedFlatIndices(lineIndex, runIndex, wordIndex)
+    if (!indices) return
+    tasmeeStore.setStartWord(indices[0])
+    return
+  }
   quranStore.setSelectedAyahKey(verseKey)
 }
 
@@ -463,6 +499,27 @@ const wordunhovered = (e) => {
   cursor: default !important;
   -webkit-user-select: none;
   user-select: none;
+}
+
+/* Start picker: all words are temporarily visible to tap a starting word. */
+.word.tasmee-start-candidate {
+  color: #065f46 !important;
+  background: rgba(16, 185, 129, 0.07);
+  border-radius: 4px;
+  cursor: pointer !important;
+}
+:global(.dark) .word.tasmee-start-candidate {
+  color: #a7f3d0 !important;
+  background: rgba(52, 211, 153, 0.1);
+}
+.word.tasmee-start-candidate:hover {
+  background: rgba(16, 185, 129, 0.22) !important;
+  box-shadow: inset 0 0 0 1px rgba(16, 185, 129, 0.55);
+}
+.word.tasmee-start-word {
+  outline: 1px dashed rgba(16, 185, 129, 0.9);
+  outline-offset: 2px;
+  border-radius: 4px;
 }
 
 /* Live: pending word is hidden but keeps its exact layout width. */

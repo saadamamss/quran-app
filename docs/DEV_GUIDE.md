@@ -174,12 +174,13 @@ Use this before shipping a change:
 - [ ] Search ≥3 chars returns results; clicking navigates.
 - [ ] Dark mode toggles and survives reload with no flash.
 - [ ] Clicking the main reader toggles the floating top bar; sidebar button opens overlay; **تسميع** button enters tasmee mode.
-- [ ] On tasmee page: words masked (ayah-number glyphs visible), audio player hidden, sidebar shows locked notice, word clicks/swipes disabled; bottom dock shows **بدء التسميع**.
+- [ ] On tasmee page: words masked (ayah-number glyphs visible), audio player hidden, sidebar shows locked notice, word clicks/swipes disabled; bottom dock shows the **ابدأ من** verse select + **تحديد كلمة** picker and **بدء التسميع**.
+- [ ] Start position: on a multi-surah page (e.g. 587: surah 82 end + surah 83 start), choosing `سورة المطففين · ١` or tapping its first word with **تحديد كلمة** leaves earlier words visible and masks only from the chosen word onward; the chosen word has an outline marker. After starting, the selector/button are disabled (**البداية مثبتة**) and **إعادة المحاولة** keeps that start; exit/re-enter to pick another.
 - [ ] Start tasmee with a microphone: model loads/compiles (first run downloads ~83 MB into Cache Storage `tasmee-model`), phase reaches **يستمع الآن**; reciting reveals words progressively with green/red/amber styling; **إيقاف والمراجعة** ends in review with untouched words muted; **إعادة المحاولة** restarts; exit restores normal reader.
 - [ ] Info popover shows model credit, no-profit license, local/privacy note, and teacher disclaimer.
 - [ ] Page 27 tasmee (merged-glyph `2:181`): all mapped words mask (130 displayed words / 125 mapped; 14 glyphs in `2:181`) with no errors.
 - [ ] Offline tasmee: after one tasmee session, kill preview server, reload, enter tasmee and start → reaches listening using cached model/ORT; Network shows no external requests.
-- [ ] `npm run test:tasmee` passes (19 checks); `npm run data:validate` passes; `npm run build` passes; `dist/` generated (including `dist/font-bundles/` with 47 `.bin` files).
+- [ ] `npm run test:tasmee` passes (20 checks); `npm run data:validate` passes; `npm run build` passes; `dist/` generated (including `dist/font-bundles/` with 47 `.bin` files).
 - [ ] After prep, turn off network (or kill preview) and reload: unvisited pages (e.g. 42, 250) render with correct fonts and **zero** requests to `/fonts/`, `/data/pages/` or `/font-bundles/` in the Network panel.
 - [ ] Skip mode offline: previously visited pages render; a never-opened page shows the font retry message.
 
@@ -220,4 +221,4 @@ If you're new and want to help, these are high-value and low-risk:
 
 - Analyzed on **Linux**, Node **v24.15.0**, npm **11.12.1**.
 - `node_modules` initially contained a **Windows** Rollup binary; the Linux binary was installed to verify the build.
-- Production build verified: `117 modules transformed`, JS 331.13 kB (111.79 kB gzip) / CSS 49.69 kB (11.34 kB gzip), worker `tasmeeWorker-*.js` 63.93 kB, PWA precache 617 entries (~4.2 MB), 47 generated font/page bundles (~49 MB), `npm run test:tasmee` 19/19, `npm run data:validate` valid.
+- Production build verified: `117 modules transformed`, JS 335.72 kB (113.16 kB gzip) / CSS 50.45 kB (11.48 kB gzip), worker `tasmeeWorker-*.js` 63.93 kB, PWA precache 617 entries (~4.2 MB), 47 generated font/page bundles (~49 MB), `npm run test:tasmee` 20/20, `npm run data:validate` valid.

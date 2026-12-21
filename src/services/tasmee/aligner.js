@@ -105,6 +105,44 @@ export function buildPageReference(page) {
   }
 }
 
+/**
+ * Slice a page reference so a tasmee session can begin at an arbitrary word
+ * (for example the first verse of a surah that starts near the bottom of a
+ * page). The returned reference has the same shape as buildPageReference().
+ */
+export function sliceReference(ref, startWord = 0) {
+  const start = Math.max(0, Math.min(ref.words.length, Math.floor(startWord) || 0))
+  if (start === 0) return ref
+
+  const charStart = ref.wordCharStart[start]
+  const words = ref.words.slice(start).map((word, index) => ({ ...word, index }))
+  const wordCharStart = new Int32Array(words.length)
+  const wordCharEnd = new Int32Array(words.length)
+  for (let i = 0; i < words.length; i++) {
+    wordCharStart[i] = ref.wordCharStart[start + i] - charStart
+    wordCharEnd[i] = ref.wordCharEnd[start + i] - charStart
+  }
+  return {
+    words,
+    refCodes: ref.refCodes.slice(charStart),
+    wordCharStart,
+    wordCharEnd,
+  }
+}
+
+/** List the first reference word of every verse on a page, in reading order. */
+export function referenceVerseStarts(ref) {
+  const starts = []
+  let lastKey = null
+  for (let i = 0; i < ref.words.length; i++) {
+    const word = ref.words[i]
+    if (word.verseKey === lastKey) continue
+    starts.push({ key: word.verseKey, wordIndex: i, text: word.text })
+    lastKey = word.verseKey
+  }
+  return starts
+}
+
 /** Convert raw model token ids to the consonant character stream. */
 export function tokensToSkeletonChars(tokenIds) {
   let out = ''

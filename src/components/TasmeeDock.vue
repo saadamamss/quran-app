@@ -172,6 +172,63 @@
             {{ hint }}
           </p>
 
+          <!-- Start position: chosen before start, locked while a session runs -->
+          <div
+            v-if="store.verseStarts.length"
+            class="mt-1.5 flex flex-wrap items-center gap-1.5 text-[10px]"
+          >
+            <label
+              for="tasmee-start-verse"
+              class="font-bold text-gray-500 dark:text-gray-400"
+            >
+              ابدأ من:
+            </label>
+            <select
+              id="tasmee-start-verse"
+              class="max-w-[190px] rounded-lg border border-gray-200 bg-white px-1.5 py-1 text-[10px] font-bold text-gray-700 outline-none transition-colors focus:border-emerald-500 disabled:cursor-default disabled:opacity-60 dark:border-gray-700 dark:bg-gray-800 dark:text-gray-200"
+              :value="store.startVerseKey"
+              :disabled="!store.canChooseStart"
+              @change="store.setStartVerse($event.target.value)"
+            >
+              <option v-for="verse in store.verseStarts" :key="verse.key" :value="verse.key">
+                {{ verseLabel(verse) }}
+              </option>
+            </select>
+            <button
+              type="button"
+              class="rounded-lg px-1.5 py-1 font-bold transition-colors disabled:cursor-default disabled:opacity-60"
+              :class="
+                store.pickingStart && store.canChooseStart
+                  ? 'bg-emerald-600 text-white hover:bg-emerald-700'
+                  : 'bg-emerald-600/10 text-emerald-700 hover:bg-emerald-600/20 dark:bg-emerald-400/10 dark:text-emerald-300'
+              "
+              :disabled="!store.canChooseStart"
+              :title="
+                store.canChooseStart
+                  ? store.pickingStart
+                    ? 'إلغاء تحديد البداية من الصفحة'
+                    : 'اضغط ثم اختر أول كلمة تريد البدء منها في الصفحة'
+                  : 'بداية التسميع مثبتة لهذه الجلسة؛ أنهِ التسميع ثم أعد الدخول لتغييرها'
+              "
+              @click="store.toggleStartPicking()"
+            >
+              {{
+                !store.canChooseStart
+                  ? 'البداية مثبتة'
+                  : store.pickingStart
+                    ? 'إلغاء'
+                    : 'تحديد كلمة'
+              }}
+            </button>
+            <span
+              v-if="store.startWordText"
+              class="max-w-[120px] truncate text-gray-500 dark:text-gray-400"
+              :title="store.startWordText"
+            >
+              «{{ store.startWordText }}»
+            </span>
+          </div>
+
           <!-- Live / review verdict chips -->
           <div
             v-if="showStats"
@@ -312,9 +369,16 @@
 <script setup>
 import { ref, computed } from 'vue'
 import { useTasmeeStore } from '@/stores/tasmeeStore'
+import { chapters } from '@/chapters'
 
 const store = useTasmeeStore()
 const showInfo = ref(false)
+
+const verseLabel = (verse) => {
+  const [surahNo, ayahNo] = String(verse.key).split(':')
+  const surahName = chapters[Number(surahNo)]?.name || `سورة ${surahNo}`
+  return `${surahName} · ${Number(ayahNo).toLocaleString('ar-EG')}`
+}
 
 const phaseLabel = computed(() => {
   switch (store.phase) {
@@ -412,7 +476,9 @@ const progressText = computed(() => {
 const hint = computed(() => {
   switch (store.phase) {
     case 'idle':
-      return 'الكلمات مخفية. اضغط «بدء التسميع» ثم اقرأ الصفحة من حفظك.'
+      return store.pickingStart
+        ? 'اضغط على أول كلمة تريد البدء منها في الصفحة (الكلمات ظاهرة مؤقتًا للاختيار).'
+        : 'اختر بداية التسميع ثم اضغط «بدء التسميع» واقرأ من حفظك.'
     case 'starting':
       return 'جارٍ تجهيز الميكروفون…'
     case 'listening':

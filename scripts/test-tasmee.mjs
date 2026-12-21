@@ -10,6 +10,8 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import {
   buildPageReference,
+  sliceReference,
+  referenceVerseStarts,
   alignObserved,
   tokensToSkeletonChars,
 } from '../src/services/tasmee/aligner.js'
@@ -19,6 +21,7 @@ import { StreamResampler } from '../src/services/tasmee/resampler.js'
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const page1 = JSON.parse(fs.readFileSync(path.join(ROOT, 'public/data/pages/1.json'), 'utf8'))
+const page587 = JSON.parse(fs.readFileSync(path.join(ROOT, 'public/data/pages/587.json'), 'utf8'))
 
 function run(label, fn) {
   try {
@@ -48,6 +51,28 @@ run('page 1 reference: 29 words / 94 consonants in order', () => {
     ['1:2'],
     'mutashabih flags survive augmentation',
   )
+})
+
+run('verse starts and sliced reference support starting mid-page at another surah', () => {
+  const multi = buildPageReference(page587)
+  const starts = referenceVerseStarts(multi)
+  assert.equal(starts[0].key, '82:1')
+  assert.equal(starts[0].wordIndex, 0)
+  const nextSurah = starts.find((v) => v.key === '83:1')
+  assert.ok(nextSurah && nextSurah.wordIndex > 0)
+  const sliced = sliceReference(multi, nextSurah.wordIndex)
+  assert.equal(sliced.words.length, multi.words.length - nextSurah.wordIndex)
+  assert.equal(sliced.words[0].verseKey, '83:1')
+  assert.equal(sliced.words[0].index, 0)
+  assert.equal(sliced.refCodes.length, multi.refCodes.length - multi.wordCharStart[nextSurah.wordIndex])
+  assert.equal(sliced.wordCharStart[0], 0)
+  assert.equal(sliced.wordCharEnd[sliced.words.length - 1], sliced.refCodes.length)
+  const exactSlice = String.fromCharCode(...sliced.refCodes)
+  const a = alignObserved(sliced, exactSlice, { final: true })
+  assert.ok(a.words.every((w) => w.state === 'ok' || w.state === 'mutashabih'))
+  assert.ok(a.words.every((w) => w.consumed))
+  assert.equal(a.frontier, sliced.refCodes.length)
+  assert.equal(sliceReference(multi, 0), multi)
 })
 
 run('word boundaries cover the flattened reference exactly once', () => {

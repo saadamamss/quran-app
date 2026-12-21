@@ -11,9 +11,9 @@
 | Check | Result | Evidence |
 |-------|--------|----------|
 | Production build | ✅ Pass | `npm run build` → `✓ 117 modules transformed`, ~4–7 s (+ pack step); `dist/assets/tasmeeWorker-*.js` ~63.9 KB |
-| Bundle size | ✅ Reasonable | JS 331.13 kB (111.79 kB gzip), CSS 49.69 kB (11.34 kB gzip) |
+| Bundle size | ✅ Reasonable | JS 335.72 kB (113.16 kB gzip), CSS 50.45 kB (11.48 kB gzip) |
 | Dev server | ✅ Expected to run | `npm run dev` (predev packs bundles) — not re-verified this session |
-| Unit tests | ⚠️ Tasmee only | `npm run test:tasmee` → 19 Node self-checks pass (aligner/skeleton/fbank/resampler); no full-app runner |
+| Unit tests | ⚠️ Tasmee only | `npm run test:tasmee` → 20 Node self-checks pass (aligner/skeleton/fbank/resampler); no full-app runner |
 | Lint | ❌ None | No ESLint configured |
 | Type checking | ❌ None | Plain JS + `jsconfig.json` aliases only |
 | Formatting | ✅ Prettier | `npm run format` |
@@ -52,7 +52,7 @@
 | Bookmarks (add/remove/list) | ✅ Working | `quranStore` + `BookmarksList` | Persisted |
 | Bookmark → jump to ayah | ❌ Missing | `BookmarksList.goToBookmark` | Only opens modal, no page navigation |
 | App shell | ✅ Working | `layouts/default.vue` | Full-bleed reader with floating top bar hidden by default (toggled by clicking main) + overlay sidebar (search/suwar/juz/bookmarks) + tasmee toggle |
-| Tasmee mode (تسميع) | ✅ Working | `tasmeeStore`, `TasmeeDock`, `MushafPage`, services | Local-only mic → fbank → ONNX phoneme model → skeleton alignment; masks page words, progressive reveal with `ok`/`err`/`mutashabih` verdicts, final review (unheard words muted), restart/stop/exit, page/swipe/audio/click gating. Approximate aid, not a grade |
+| Tasmee mode (تسميع) | ✅ Working | `tasmeeStore`, `TasmeeDock`, `MushafPage`, services | Local-only mic → fbank → ONNX phoneme model → skeleton alignment; masks page words, progressive reveal with `ok`/`err`/`mutashabih` verdicts, final review (unheard words muted), restart/stop/exit, page/swipe/audio/click gating. Start position selectable by verse or by tapping a word before starting (locked once started). Approximate aid, not a grade |
 | Tasmee data (schema v2) | ✅ Working | `scripts/augment-pages.mjs` + page JSON `tasmee` | 6,236 verses / 77,433 words / 311,886 tokens; mutashabih flags 259 verses / 684 words; gmap for 4 merged-glyph verses (`2:181`, `8:6`, `13:37`, `37:130`) |
 | Tasmee offline model cache | ✅ Working | `tasmeeWorker.js` + Cache `tasmee-model` + SW route | First use downloads ~83 MB (ONNX + ORT `.mjs`/`.wasm`) and caches it; offline reload/start reaches `listening`; zero external requests |
 | Dark mode | ✅ Working | `ThemeToggle` + `index.html` | No flash on load; toggle in floating top bar |

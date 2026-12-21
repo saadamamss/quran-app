@@ -47,7 +47,7 @@ It also includes **تسميع (tasmee)** — an offline recitation-verification 
 | Dark mode | ✅ Working |
 | PWA / offline | ✅ Offline pack (IndexedDB, schema v2) / SW precache / tasmee model cache; install icons missing |
 | Routing (Home/Surah/Bookmarks views) | ❌ Dead — layout has no `<router-view>` |
-| Tests / lint / type-check | ⚠️ `npm run test:tasmee` (19 Node self-checks); no full-app tests, lint, or TS |
+| Tests / lint / type-check | ⚠️ `npm run test:tasmee` (20 Node self-checks); no full-app tests, lint, or TS |
 
 Full detail: **[STATUS.md](./STATUS.md)**.
 

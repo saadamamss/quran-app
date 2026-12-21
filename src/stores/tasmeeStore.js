@@ -15,7 +15,13 @@
 import { defineStore } from 'pinia'
 import TasmeeWorker from '@/services/tasmee/tasmeeWorker.js?worker'
 import localPageService from '@/services/localPageService'
-import { buildPageReference, alignObserved, tokensToSkeletonChars } from '@/services/tasmee/aligner'
+import {
+  buildPageReference,
+  sliceReference,
+  referenceVerseStarts,
+  alignObserved,
+  tokensToSkeletonChars,
+} from '@/services/tasmee/aligner'
 import { startAudioCapture, stopAudioCapture, describeCaptureError } from '@/services/tasmee/audioCapture'
 import { useQuranStore } from './quranStore'
 import { useAudioStore } from './audioStore'
@@ -46,6 +52,7 @@ function computeStats(results) {
 
 // Session-scoped mutable state (kept out of the reactive store).
 let currentRef = null
+let fullRef = null
 let observedChars = ''
 let sessionSid = 0
 let worker = null
@@ -207,6 +214,13 @@ export const useTasmeeStore = defineStore('tasmee', {
     observedChars: 0,
     frontier: 0,
     refChars: 0,
+    // Start point chosen before the session starts (locked once it starts).
+    startWordIndex: 0,
+    startVerseKey: null,
+    startWordText: '',
+    verseStarts: [],
+    startLocked: false,
+    pickingStart: false,
   }),
 
   getters: {
@@ -214,6 +228,7 @@ export const useTasmeeStore = defineStore('tasmee', {
     isListening: (state) => state.phase === 'listening' || state.phase === 'starting',
     isReview: (state) => state.phase === 'review',
     isModelReady: (state) => state.modelStatus === 'ready',
+    canChooseStart: (state) => state.enabled && !state.startLocked,
     modelPercent: (state) => {
       const { loaded, total } = state.modelProgress
       if (!total) return 0
@@ -244,6 +259,7 @@ export const useTasmeeStore = defineStore('tasmee', {
         stopAudioCapture()
 
         sessionSid++
+        fullRef = nextRef
         currentRef = nextRef
         observedChars = ''
         this.page = page
@@ -253,6 +269,12 @@ export const useTasmeeStore = defineStore('tasmee', {
         this.error = null
         this.results = nextRef.words.map(pendingResult)
         this.stats = computeStats(this.results)
+        this.startWordIndex = 0
+        this.startVerseKey = nextRef.words[0].verseKey
+        this.startWordText = nextRef.words[0].text
+        this.verseStarts = referenceVerseStarts(nextRef)
+        this.startLocked = false
+        this.pickingStart = false
         this.phase = 'idle'
         this.enabled = true
       })()
@@ -264,6 +286,7 @@ export const useTasmeeStore = defineStore('tasmee', {
         this.phase = 'error'
         this.enabled = false
         currentRef = null
+        fullRef = null
       } finally {
         enabling = null
       }
@@ -282,6 +305,8 @@ export const useTasmeeStore = defineStore('tasmee', {
       observedChars = ''
       sessionSid++
       const sid = sessionSid
+      this.startLocked = true
+      this.pickingStart = false
 
       this.results = currentRef.words.map(pendingResult)
       this.stats = computeStats(this.results)
@@ -322,6 +347,37 @@ export const useTasmeeStore = defineStore('tasmee', {
       this.start()
     },
 
+    setStartWord(index) {
+      if (!this.enabled || this.startLocked || !fullRef) return
+      const wordIndex = Math.floor(Number(index))
+      if (!Number.isFinite(wordIndex) || wordIndex < 0 || wordIndex >= fullRef.words.length) return
+      currentRef = sliceReference(fullRef, wordIndex)
+      observedChars = ''
+      const word = fullRef.words[wordIndex]
+      this.startWordIndex = wordIndex
+      this.startVerseKey = word.verseKey
+      this.startWordText = word.text
+      this.pickingStart = false
+      this.error = null
+      this.phase = 'idle'
+      this.refChars = currentRef.refCodes.length
+      this.frontier = 0
+      this.observedChars = 0
+      this.results = currentRef.words.map(pendingResult)
+      this.stats = computeStats(this.results)
+    },
+
+    setStartVerse(verseKey) {
+      if (!this.enabled || this.startLocked) return
+      const option = this.verseStarts.find((item) => item.key === verseKey)
+      if (option) this.setStartWord(option.wordIndex)
+    },
+
+    toggleStartPicking() {
+      if (!this.enabled || this.startLocked) return
+      this.pickingStart = !this.pickingStart
+    },
+
     disable() {
       stopAudioCapture()
       sessionSid++
@@ -330,6 +386,7 @@ export const useTasmeeStore = defineStore('tasmee', {
       }
       observedChars = ''
       currentRef = null
+      fullRef = null
       this.enabled = false
       this.page = null
       this.phase = 'idle'
@@ -339,6 +396,12 @@ export const useTasmeeStore = defineStore('tasmee', {
       this.observedChars = 0
       this.frontier = 0
       this.refChars = 0
+      this.startWordIndex = 0
+      this.startVerseKey = null
+      this.startWordText = ''
+      this.verseStarts = []
+      this.startLocked = false
+      this.pickingStart = false
       if (this.modelStatus !== 'ready') {
         this.modelStatus = 'idle'
         this.modelProgress = { loaded: 0, total: 0 }

@@ -257,7 +257,11 @@ sequenceDiagram
   `error`), worker orchestration, session ids (`sid`) to drop stale worker replies, results/
   stats, `enable/disable/toggle/start/stop/restart`. Enabling stops audio playback, clears
   selected ayah, and locks the page; `AudioPlayer` is hidden via `App.vue` and the sidebar is
-  replaced by a locked notice in `default.vue`.
+  replaced by a locked notice in `default.vue`. Before a session starts, the reciter can pick
+  any verse from the dock or tap any word via **تحديد كلمة** to set the starting word; words
+  before the start stay visible and the reference is sliced at that word (`sliceReference`).
+  The start is locked as soon as **بدء التسميع** is pressed: the selector/button disable,
+  `restart()` keeps the same start, and only exiting/re-entering tasmee resets it.
 - `src/services/tasmee/audioCapture.js` + `public/tasmee/worklet.js` — mic capture. Tries a
   16 kHz `AudioContext` + AudioWorklet (2048-sample chunks) first; Firefox rejects a
   MediaStreamSource whose stream rate differs, so it falls back to the device-rate context
@@ -273,8 +277,10 @@ sequenceDiagram
   Zipformer chunks (61 frames, shift 48, cache tensors from `modelIo.json`) → greedy CTC
   tokens (blank 250).
 - `src/services/tasmee/aligner.js` + `skeleton.js` + `tokenTable.js` — builds the page's
-  flattened consonant-skeleton reference from `tasmee` tokens, converts observed token ids to
-  consonants, and runs a semi-global DP alignment (reference suffix may remain unattempted;
+  flattened consonant-skeleton reference from `tasmee` tokens, lists verse starts
+  (`referenceVerseStarts`), optionally slices the reference at a chosen start word
+  (`sliceReference`) so recitation can begin at a later surah/verse on a multi-surah page,
+  converts observed token ids to consonants, and runs a semi-global DP alignment (reference suffix may remain unattempted;
   observed stream fully explained; match +26 / substitution −4 / deletion −4 / insertion −5
   ×10). Each reference consonant maps to a word → per-word verdict: pending until consumed,
   `ok` if all consonants matched, `err` if substituted/deleted, `mutashabih` when the word is
@@ -283,16 +289,22 @@ sequenceDiagram
   Stopping early (`final: true`) turns a partially-heard word into `err`/`mutashabih` (or
   `mutashabih`) and leaves untouched words `pending`.
 - `src/components/TasmeeDock.vue` — always-accessible bottom dock: phase badge/progress
-  (model download %, compiling, preparing mic, listening, final analysis, review), live/review
-  stats chips, primary action (بدء التسميع / إيقاف والمراجعة / إعادة المحاولة / إلغاء), info
-  popover (local/privacy note, model credit `quran-phoneme-zipformer` / Quran-Lab / author
-  Muno459, license and no-profit statement, teacher disclaimer), exit button.
+  (model download %, compiling, preparing mic, listening, final analysis, review), a start
+  row (**ابدأ من** verse select + **تحديد كلمة** word picker, disabled and shown as **البداية
+  مثبتة** once a session starts), live/review stats chips, primary action (بدء التسميع /
+  إيقاف والمراجعة / إعادة المحاولة / إلغاء), info popover (local/privacy note, model credit
+  `quran-phoneme-zipformer` / Quran-Lab / author Muno459, license and no-profit statement,
+  teacher disclaimer), exit button.
 - `src/components/MushafPage.vue` — masks mapped words (`tasmee-masked`), reveals verified
   words progressively: `tasmee-ok`, `tasmee-err`, `tasmee-mutashabih`,
   `tasmee-mutashabih tasmee-mut-miss`; at review untouched pending words show
-  `tasmee-review-pending` (muted) while live pending stays masked. `glyphWordMap` maps each
+  `tasmee-review-pending` (muted) while live pending stays masked. Words before the chosen
+  start are not masked (`wordVerdict` ignores pre-start indices and offsets results by
+  `startWordIndex`), and the start word gets `tasmee-start-word`; while picking, all words
+  show `tasmee-start-candidate` and clicking one sets the start. `glyphWordMap` maps each
   displayed glyph span to its reference word(s); `gmap` glyphs aggregate verdicts with
-  precedence `err > mutashabih > ok > pending`. Word clicks/hover are gated off.
+  precedence `err > mutashabih > ok > pending`. Word clicks/hover are gated off outside the
+  pre-start picker.
 - `src/components/MushafSlider.vue` — Swiper touch/keyboard disabled and page locked while
   tasmee is active (navigation would misalign against the session reference).
 - **Verdict semantics + disclaimer:** approximate learning aid, not a grade. Green = matched,
@@ -310,9 +322,10 @@ hamzat wasl, madd length, occasional consonant confusions) can produce false err
 aligner treats any substituted/deleted consonant as an error rather than a soft warning.
 Verified E2E: page 1 masks 29 mapped words (7 ayah-number glyphs stay unmasked); synthetic
 real-audio recitation resolved all words (mutashabih flagged word gets amber styling);
-page 27 renders 130 words with 125 mapped and 14 glyph spans for merged-glyph `2:181`; offline
-reload after killing the preview server reaches `listening` with cached model; zero external
-resource requests.
+page 27 renders 130 words with 125 mapped and 14 glyph spans for merged-glyph `2:181`; page 587
+(end of surah 82 + start of surah 83) can start at `83:1` via the verse select or at `83:2` by
+tapping a word, with the start locked after pressing start; offline reload after killing the
+preview server reaches `listening` with cached model; zero external resource requests.
 
 ---
 

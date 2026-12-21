@@ -105,7 +105,7 @@
 
 ### 11. No full-app tests, lint, or type checking
 - **Evidence:** No full-app test runner, ESLint config, or TS. `package.json` now has
-  `test:tasmee` (`scripts/test-tasmee.mjs`, 19 Node checks covering aligner cases, token
+  `test:tasmee` (`scripts/test-tasmee.mjs`, 20 Node checks covering aligner cases, token
   vocab, streaming fbank vs offline, resampler block boundaries); browser flows (offline pack,
   tasmee E2E with fake/real audio) were verified via WebDriver scripts outside the repo.
 - **Symptom:** Regressions outside tasmee pure logic are easy; refactors are risky.
