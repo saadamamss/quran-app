@@ -48,7 +48,35 @@
         </svg>
       </button>
 
-      <div class="ms-auto">
+      <div class="ms-auto flex items-center gap-1">
+        <button
+          type="button"
+          class="flex h-11 items-center gap-1.5 rounded-xl px-2.5 text-gray-500 transition-colors hover:bg-gray-100 hover:text-emerald-700 dark:text-gray-400 dark:hover:bg-gray-800 dark:hover:text-emerald-300"
+          :class="{
+            'bg-emerald-600/10 text-emerald-700 dark:bg-emerald-400/10 dark:text-emerald-300':
+              tasmeeStore.enabled,
+          }"
+          :aria-pressed="tasmeeStore.enabled"
+          :title="tasmeeStore.enabled ? 'إيقاف وضع التسميع' : 'وضع التسميع'"
+          aria-label="وضع التسميع"
+          @click="tasmeeStore.toggle()"
+        >
+          <svg
+            xmlns="http://www.w3.org/2000/svg"
+            class="h-5 w-5"
+            fill="none"
+            viewBox="0 0 24 24"
+            stroke="currentColor"
+            stroke-width="1.8"
+          >
+            <path
+              stroke-linecap="round"
+              stroke-linejoin="round"
+              d="M12 18.75a6 6 0 006-6v-1.5m-6 7.5a6 6 0 01-6-6v-1.5m6 7.5v3.75m-3.75 0h7.5M12 15.75a3 3 0 01-3-3V4.5a3 3 0 116 0v8.25a3 3 0 01-3 3z"
+            />
+          </svg>
+          <span class="hidden text-xs font-bold sm:inline">تسميع</span>
+        </button>
         <ThemeToggle />
       </div>
     </nav>
@@ -65,31 +93,62 @@
       v-if="showSidebar"
       class="absolute top-16 bottom-0 right-0 w-72 sm:w-80 max-w-[calc(100vw-4rem)] bg-white dark:bg-gray-900 border-l border-gray-200 dark:border-gray-800 flex flex-col z-30 shadow-xl"
     >
-      <div class="p-4 border-b border-gray-100 dark:border-gray-800">
-        <SearchBar />
-      </div>
+      <template v-if="!tasmeeStore.enabled">
+        <div class="p-4 border-b border-gray-100 dark:border-gray-800">
+          <SearchBar />
+        </div>
 
-      <div class="flex p-2 gap-1 border-b border-gray-100 dark:border-gray-800">
-        <button
-          v-for="tab in tabs"
-          :key="tab.key"
-          type="button"
-          @click="activeTab = tab.key"
-          class="flex-1 py-2 text-xs font-bold uppercase tracking-widest rounded-md transition-all"
-          :class="[
-            activeTab === tab.key
-              ? 'bg-emerald-600 text-white shadow-lg shadow-emerald-600/20'
-              : 'text-gray-500 hover:bg-gray-100 dark:hover:bg-gray-800',
-          ]"
+        <div class="flex p-2 gap-1 border-b border-gray-100 dark:border-gray-800">
+          <button
+            v-for="tab in tabs"
+            :key="tab.key"
+            type="button"
+            @click="activeTab = tab.key"
+            class="flex-1 py-2 text-xs font-bold uppercase tracking-widest rounded-md transition-all"
+            :class="[
+              activeTab === tab.key
+                ? 'bg-emerald-600 text-white shadow-lg shadow-emerald-600/20'
+                : 'text-gray-500 hover:bg-gray-100 dark:hover:bg-gray-800',
+            ]"
+          >
+            {{ tab.label }}
+          </button>
+        </div>
+
+        <div class="flex-1 overflow-y-auto custom-scrollbar">
+          <SurahList v-if="activeTab === 'surahs'" @select-surah="selectSurah" />
+          <JuzList v-if="activeTab === 'juz'" @select-juz="selectSurah" />
+          <BookmarksList v-if="activeTab === 'bookmarks'" @select-surah="selectSurah" />
+        </div>
+      </template>
+
+      <div
+        v-else
+        class="flex flex-1 flex-col items-center justify-center gap-3 px-6 py-10 text-center"
+      >
+        <div
+          class="flex h-12 w-12 items-center justify-center rounded-2xl bg-emerald-600/10 text-emerald-700 dark:bg-emerald-400/10 dark:text-emerald-300"
         >
-          {{ tab.label }}
-        </button>
-      </div>
-
-      <div class="flex-1 overflow-y-auto custom-scrollbar">
-        <SurahList v-if="activeTab === 'surahs'" @select-surah="selectSurah" />
-        <JuzList v-if="activeTab === 'juz'" @select-juz="selectSurah" />
-        <BookmarksList v-if="activeTab === 'bookmarks'" @select-surah="selectSurah" />
+          <svg
+            xmlns="http://www.w3.org/2000/svg"
+            class="h-6 w-6"
+            fill="none"
+            viewBox="0 0 24 24"
+            stroke="currentColor"
+            stroke-width="1.8"
+          >
+            <path
+              stroke-linecap="round"
+              stroke-linejoin="round"
+              d="M12 18.75a6 6 0 006-6v-1.5m-6 7.5a6 6 0 01-6-6v-1.5m6 7.5v3.75m-3.75 0h7.5M12 15.75a3 3 0 01-3-3V4.5a3 3 0 116 0v8.25a3 3 0 01-3 3z"
+            />
+          </svg>
+        </div>
+        <p class="text-sm font-bold text-gray-800 dark:text-gray-100">وضع التسميع نشط</p>
+        <p class="text-xs leading-6 text-gray-500 dark:text-gray-400">
+          الصفحة مثبّتة على جلسة التسميع الحالية. أنهِ التسميع أو أغلق الوضع من شريط التحكم
+          السفلي للتنقل والبحث.
+        </p>
       </div>
     </aside>
 
@@ -115,6 +174,7 @@ import SearchBar from '@/components/SearchBar.vue'
 import MushafSlider from '@/components/MushafSlider.vue'
 import ThemeToggle from '@/components/ThemeToggle.vue'
 import { useAudioStore } from '@/stores/audioStore'
+import { useTasmeeStore } from '@/stores/tasmeeStore'
 
 const tabs = [
   { key: 'surahs', label: 'السور' },
@@ -126,11 +186,20 @@ const activeTab = ref('surahs')
 const showSidebar = ref(false)
 const showRail = ref(false)
 const audioStore = useAudioStore()
+const tasmeeStore = useTasmeeStore()
 
 // The top bar controls the side panel: closing it closes the panel.
 watch(showRail, (open) => {
   if (!open) showSidebar.value = false
 })
+
+// Entering tasmee closes any open sidebar panel.
+watch(
+  () => tasmeeStore.enabled,
+  (enabled) => {
+    if (enabled) showSidebar.value = false
+  },
+)
 
 const selectSurah = async (surahNumber) => {
   showSidebar.value = false

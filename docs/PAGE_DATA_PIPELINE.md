@@ -1,11 +1,13 @@
 # Page Data Pipeline
 
-> **Status:** M1–M4 + offline pack complete — 604 page JSON files, generator, validator, local
-> loader, `MushafPage` renders precomputed lines, neighbours are preloaded, the dataset is
-> precached for offline use, and a one-time start-screen download stores all 604 pages + fonts
-> in IndexedDB (47 bundles) for zero-request / fully offline reading.
-> **Branch:** `page-data` (local page dataset).
-> **Source of truth:** `scripts/fetch-pages.mjs` (generator) and `scripts/validate-pages.mjs` (validator).
+> **Status:** M1–M4 + offline pack + tasmee data complete — 604 page JSON files (schema v2),
+> generator, tasmee augmentation, validator, local loader, `MushafPage` renders precomputed
+> lines, neighbours are preloaded, the dataset is precached for offline use, and a one-time
+> start-screen download stores all 604 pages + fonts in IndexedDB (47 `QFB2` bundles) for
+> zero-request / fully offline reading.
+> **Branch:** `preloaded`.
+> **Source of truth:** `scripts/fetch-pages.mjs` (generator), `scripts/augment-pages.mjs`
+> (tasmee reference augmentation), and `scripts/validate-pages.mjs` (validator).
 
 ---
 
@@ -28,7 +30,8 @@ The pipeline precomputes all of that once, offline, and stores **one small JSON 
 | 42 | 65.6 KB | 1.16 KB | ~98% |
 | 604 | 34.3 KB | 0.86 KB | ~98% |
 
-Whole dataset: **604 files, ~0.4–0.7 MB raw, ~0.2–0.35 MB gzip.**
+Whole dataset: **604 files, ~3.44 MB raw** (schema v2; ~1 MB of layout JSON + ~2.4 MB tasmee
+reference tokens).
 
 ---
 
@@ -46,10 +49,11 @@ public/data/
 Both the page files and the manifest are **committed to the repo** so builds are
 deterministic and need no network.
 
-### 2.1 Page schema (`schemaVersion: 1`)
+### 2.1 Page schema (`schemaVersion: 2`)
 
 ```jsonc
 {
+  "schemaVersion": 2,
   "page": 42,                 // 1..604, matches filename
   "juz": 3,                   // 1..30
   "hizb": 5,                  // 1..60 (max hizb touched on the page)
@@ -58,9 +62,44 @@ deterministic and need no network.
   "firstVerse": "2:253",      // first verse on the page (fast "play page")
   "hizbLine": 1,              // 1..15 or null — line carrying the rub' marker
   "hizbLabel": "الحزب",       // Arabic label, or null
-  "lines": [ /* ordered 1..15 */ ]
+  "lines": [ /* ordered 1..15 */ ],
+  "tasmee": { /* per-verse tasmee data, see 2.3 */ }
 }
 ```
+
+`lines[].runs[].words` still hold the **page-font PUA glyph text** used for rendering;
+`tasmee` is additive and stores real Arabic words + phoneme reference tokens for the tasmee
+feature. Page JSON grew from ~0.96 MB to **~3.44 MB** raw after schema v2 (the token stream is
+base64 uint8), ~4.2 MB precached in total with the app shell.
+
+### 2.3 Tasmee data (`tasmee`)
+
+`tasmee` is an object keyed by verse (`"2:181"`), in page reading order. Each entry:
+
+```jsonc
+{
+  "words": ["ٱلْبِرَّ", "..."],           // normal Arabic words, one per reference word
+  "tokens": "<base64 uint8>",             // reference phoneme token ids (0..250)
+  "bounds": [0, 4, 10, ...],              // length words.length + 1; token offsets per word
+  "mut": [0, 2],                          // optional; indices of mutashabih words
+  "gmap": [1, 1, 2, 1, ...]               // optional; merged-glyph map (see below)
+}
+```
+
+- **Reference source:** `scripts/data/tasmee-verses.json` — generated from the
+  `quran-phoneme-zipformer` tokenizer/reference (all 6,236 verses, 77,433 words, 311,886
+  tokens; 259 mutashabih verses / 684 flagged words). `tokens` are base64-encoded uint8 ids
+  from the 251-token vocabulary (`public/models/tokens.txt`, id 250 = CTC blank).
+- **`bounds`** partition the token stream per word; `bounds.length === words.length + 1`,
+  `bounds[0] === 0` and `bounds[n] === tokens byte length`.
+- **`mut`** (optional) marks words in known mutashabihat positions; the aligner reports them as
+  `mutashabih` instead of `ok`/`err` (and `mutashabih` + miss styling when wrong).
+- **`gmap`** (optional) is present only for the four verses where the quran.com page data
+  merges two Quran words into one PUA glyph item: `2:181`, `8:6`, `13:37`, `37:130`. It lists
+  how many reference words each **displayed** glyph represents (excluding the trailing
+  ayah-number glyph) and sums to `words.length`. All other verses are 1:1. `MushafPage` maps
+  span → reference word(s) using this; glyph verdict precedence is
+  `err > mutashabih > ok > pending`.
 
 ### 2.2 Line types
 
@@ -121,6 +160,28 @@ is reused. Safe to interrupt and restart.
 so the glyph text stays aligned with the page fonts. Do not change it without regenerating and
 re-validating the whole dataset.
 
+### 3.1 Tasmee augmentation (required after any page regeneration)
+
+```bash
+# Merge scripts/data/tasmee-verses.json into every page JSON + manifest (schema v2)
+npm run data:augment
+
+# Verify all 604 pages already have complete tasmee data (no writes)
+node scripts/augment-pages.mjs --check
+
+# Custom dataset directory / reference file
+node scripts/augment-pages.mjs --dir /tmp/sample --reference scripts/data/tasmee-verses.json
+```
+
+`scripts/augment-pages.mjs` reads `public/data/pages/*.json` and the reference, checks glyph
+counts (including `gmap` for the four merged-glyph verses), validates token ids/bounds/mut
+indices, writes each page with `schemaVersion: 2` + `tasmee`, and updates `manifest.json`
+(`schemaVersion: 2`, `tasmee: { reference, verses, words, mutashabihVerses, mutashabihWords }`).
+Re-running is idempotent. `npm run data:fetch` only produces v1 layout files, so always run
+`npm run data:augment` after a fetch and then `npm run data:validate` and rebuild the offline
+bundles (`npm run build` / `prebuild` repacks if sources changed; bump `PACK_VERSION` /
+`BUNDLE_FORMAT_VERSION` if the bundle format or stored schema changes).
+
 ---
 
 ## 4. Layout rules the generator encodes
@@ -165,10 +226,15 @@ node scripts/validate-pages.mjs --dir /tmp/sample --allow-partial
 node scripts/validate-pages.mjs --compare 1,2,50,187,604
 ```
 
-Checks include: all 604 files present; JSON parses; page/juz/hizb/rub/surah ranges; non-empty
-`lines` ≤ 15; known line types; non-empty runs and words; verse order never regresses;
-`firstVerse` matches the first word run; **Surah 9 never followed by a basmalah**; **page 1 has
-no duplicate basmalah line**; manifest schema and per-file stats.
+Checks include: all 604 files present; JSON parses; `schemaVersion === 2`; page/juz/hizb/rub/surah
+ranges; non-empty `lines` ≤ 15; known line types; non-empty runs and words; verse order never
+regresses; `firstVerse` matches the first word run; **Surah 9 never followed by a basmalah**;
+**page 1 has no duplicate basmalah line**; manifest schema and per-file stats. Schema v2
+additions: `tasmee` is an object keyed by verse; every verse on the page has an entry; `words`
+non-empty; `tokens` is valid base64 ≤ 250 ids; `bounds` has `words.length + 1` entries, starts
+at 0, ends at token count, and strictly increases; `mut` indices are unique and in range;
+`gmap` length matches displayed glyphs and sums to word count; manifest `tasmee` stats match
+page totals.
 
 Exit code is non-zero on any error.
 
@@ -191,7 +257,7 @@ Exit code is non-zero on any error.
 4. `MushafSlider.vue` — `preloadAround()` warms `currentPage ± 2` JSON on init and on every
    slide change, and warms `currentPage ± 1` **fonts** once the swipe settles.
 5. `vite.config.js` — `json` added to Workbox `globPatterns`; the build precaches the 604 page
-   files + manifest + app shell (**615 entries / ~1.77 MB**).
+   files (schema v2) + manifest + app shell (**617 entries / ~4.2 MB**).
 6. `quranServices.getPage` was removed; the app no longer calls the CDN from the browser.
 
 ### Fonts (M4) + offline pack
@@ -221,16 +287,19 @@ offline pack** start screen for readers who prefer to wait once instead of on ea
 
 - `scripts/pack-resources.mjs` runs automatically via `predev` / `prebuild` (and
   `npm run resources:pack`). It packs 13 pages per bundle into gitignored
-  `public/font-bundles/b1.bin … b47.bin` (~46.7 MB total). Each bundle contains, per page:
+  `public/font-bundles/b1.bin … b47.bin` (~49 MB total: ~46.7 MB fonts + ~3.3 MB schema v2
+  page JSON). Each bundle contains, per page:
   uint16 page, uint32 jsonLen, uint32 fontLen, minified page JSON bytes, woff2 font bytes
-  (10-byte entry header; 12-byte bundle header: `QFB1`, format version, count). The script
+  (10-byte entry header; 12-byte bundle header: `QFB2`, format version 2, count). The script
   reuses bundles newer than their sources; `--force` rebuilds all, `--check` verifies presence.
 - `src/services/offlinePackService.js` owns IndexedDB `quran-mushaf-pack` (`pages`, `fonts`,
   `meta`) and the downloader: 2 bundles in flight, retries with backoff, AbortSignal pause,
   atomic per-bundle transaction (13 pages + 13 fonts), skip already-stored bundles, validate
   counts at the end, call `navigator.storage.persist()` best-effort. `meta.version` (format
-  version `PACK_VERSION = 1`) guards against stale packs; bump it (and bundle format version in
-  the script) if the bundled data or format changes.
+  version `PACK_VERSION = 2`, matching bundle magic `QFB2`) guards against stale packs; bump it
+  (and bundle format version / magic in the script) if the bundled data or format changes.
+  `pack-resources.mjs` and `offlinePackService.js` also validate page JSON is
+  `schemaVersion: 2` with `tasmee`.
 - `OfflinePrep.vue` (gated in `App.vue` before the reader mounts) shows the Arabic start screen:
   download button, bundle/page/MB progress, pause, retry on error, resumable partial state, and
   **تخطي والمتابعة الآن** to skip and use on-demand mode. If IndexedDB is unavailable it explains
@@ -261,10 +330,14 @@ render offline.
 
 Regenerate (and re-validate) whenever:
 
-- the source query or mushaf edition changes,
+- the source query or mushaf edition changes: `npm run data:fetch` → `npm run data:augment` →
+  `npm run data:validate` → `npm run build` (rebuilds bundles),
+- the tasmee reference/token table changes: update `scripts/data/tasmee-verses.json` (and token
+  table in `src/services/tasmee/tokenTable.js` for the alignment side) then `npm run
+  data:augment`,
 - `CLines.js` / `Hizb.js` layout data changes,
-- a rendering rule changes (then update `buildLean()` and bump `schemaVersion`).
+- a rendering rule changes (then update generator/augmenter as needed and bump `schemaVersion`).
 
 The dataset is derived data: never hand-edit files in `public/data/pages/`; change the
-generator instead. `manifest.json` is regenerated on every run and is the quickest way to spot
-anomalies and size regressions.
+generator/augmenter instead. `manifest.json` is regenerated on every run and is the quickest
+way to spot anomalies and size regressions.

@@ -2,7 +2,7 @@
 
 > **Purpose:** A durable knowledge base for studying, analyzing, maintaining, and improving this project. Read these docs before touching code.
 >
-> **Last analyzed:** 2026-11-26 · **App version:** 0.0.0 · **Branch:** `main`
+> **Last analyzed:** 2026-12-22 · **App version:** 0.0.0 · **Branch:** `preloaded`
 
 ---
 
@@ -22,11 +22,13 @@
 
 ## 60-second summary
 
-A **Vue 3 + Vite** web app that renders the **Madinah Mushaf** (Hafs narration) page-by-page. Each of the **604 pages** is drawn with its own embedded Uthmanic `.woff2` font, so the Arabic glyph layout matches the printed Mushaf. Page text comes from a **committed local dataset** (`public/data/pages/*.json`, generated from the quran.com CDN API); audio, translation, and tafsir come from **alquran.cloud**. State is persisted manually in `localStorage` via Pinia stores. It is a **PWA**: on first launch a start screen offers a one-time download of all 604 pages + fonts (47 bundles, ~46.7 MB) into **IndexedDB**, after which every page opens fully offline with zero page/font network requests; the download is pausable/resumable and can be skipped for on-demand font loading (install icons still missing).
+A **Vue 3 + Vite** web app that renders the **Madinah Mushaf** (Hafs narration) page-by-page. Each of the **604 pages** is drawn with its own embedded Uthmanic `.woff2` font, so the Arabic glyph layout matches the printed Mushaf. Page text comes from a **committed local dataset** (`public/data/pages/*.json`, schema v2, generated from the quran.com CDN API and augmented with tasmee reference tokens); audio, translation, and tafsir come from **alquran.cloud**. State is persisted manually in `localStorage` via Pinia stores. It is a **PWA**: on first launch a start screen offers a one-time download of all 604 pages + fonts (47 `QFB2` bundles, ~49 MB) into **IndexedDB**, after which every page opens fully offline with zero page/font network requests; the download is pausable/resumable and can be skipped for on-demand font loading (install icons still missing).
+
+It also includes **تسميع (tasmee)** — an offline recitation-verification mode: words are hidden, the microphone is captured locally, a local ONNX phoneme model (`quran-phoneme-zipformer`, ~83 MB model + ORT, cached on first use) turns the recitation into phoneme tokens, and a consonant-skeleton aligner reveals words progressively with `ok` / `err` / `mutashabih` verdicts, ending in a final review with unheard words muted. Audio never leaves the device. Verdicts are an approximate learning aid, not a grade, and the UI warns that results can be wrong and do not replace a teacher.
 
 **One-line mental model:**
 
-> `OfflinePrep` (one-time pack) → `Swiper (604 slides)` → `MushafPage` (IndexedDB/local page JSON → render precomputed lines with `p{N}` font) → click word → `AyahModal` / `AudioPlayer`.
+> `OfflinePrep` (one-time pack) → `Swiper (604 slides)` → `MushafPage` (IndexedDB/local page JSON → render precomputed lines with `p{N}` font) → click word → `AyahModal` / `AudioPlayer`, or toggle **تسميع** → `TasmeeDock` + local worker/aligner → masked words reveal with verdicts.
 
 ---
 
@@ -39,12 +41,13 @@ A **Vue 3 + Vite** web app that renders the **Madinah Mushaf** (Hafs narration) 
 | Single-page view | ✅ Working |
 | Audio playback + continuous mode | ✅ Working |
 | Translation / tafsir modal | ✅ Working |
+| Tasmee (تسميع) local recitation aid | ✅ Working — approximate verdicts, model cached on first use |
 | Bookmarks | ⚠️ Works, but cannot jump to the ayah's page |
 | Search | ⚠️ Works, depends on API `page` field |
 | Dark mode | ✅ Working |
-| PWA / offline | ✅ Offline pack (IndexedDB) / SW precache; install icons missing |
+| PWA / offline | ✅ Offline pack (IndexedDB, schema v2) / SW precache / tasmee model cache; install icons missing |
 | Routing (Home/Surah/Bookmarks views) | ❌ Dead — layout has no `<router-view>` |
-| Tests / lint / type-check | ❌ None configured |
+| Tests / lint / type-check | ⚠️ `npm run test:tasmee` (19 Node self-checks); no full-app tests, lint, or TS |
 
 Full detail: **[STATUS.md](./STATUS.md)**.
 
@@ -61,6 +64,7 @@ Full detail: **[STATUS.md](./STATUS.md)**.
 | Styling | Tailwind CSS + scoped CSS | `^3.4.17` |
 | Carousel | Swiper (Virtual, Keyboard modules) | `^11.2.8` |
 | PWA | vite-plugin-pwa (Workbox `generateSW`) | `^1.2.0` |
+| Tasmee inference | `onnxruntime-web` WASM in a Web Worker + local `quran-phoneme-zipformer` ONNX model | `^1.22.0` |
 | Devtools | vite-plugin-vue-devtools | `^7.7.2` |
 | Formatting | Prettier (no semicolons, single quotes, width 100) | `3.5.3` |
 
@@ -74,25 +78,27 @@ Runtime verified with **Node v24.15.0 / npm 11.12.1**.
 quran-app/
 ├── docs/                     ← you are here
 ├── public/
-│   ├── data/                 ← generated local page dataset (604 JSON + manifest)
+│   ├── data/                 ← generated local page dataset (604 schema v2 JSON + manifest)
 │   ├── favicon.ico
 │   ├── fonts/                ← 604 page fonts (p1…p604.woff2) + 6 extras (~49 MB)
-│   └── font-bundles/         ← generated preview/dev: 47 bundles for the offline pack (gitignored)
-├── scripts/                  ← data fetch/validate + pack-resources.mjs (font/page bundles)
+│   ├── font-bundles/         ← generated preview/dev: 47 QFB2 bundles for the offline pack (gitignored)
+│   ├── models/               ← local tasmee ONNX model (~72.7 MB), ORT wasm (~11.2 MB), tokens, license
+│   └── tasmee/worklet.js     ← mic AudioWorklet capture processor
+├── scripts/                  ← data fetch/augment/validate, pack-resources, test-tasmee, tasmee reference
 ├── src/
-│   ├── App.vue               ← root: OfflinePrep gate → router-view + AyahModal + AudioPlayer
+│   ├── App.vue               ← root: OfflinePrep gate → router-view + AyahModal + AudioPlayer/TasmeeDock
 │   ├── main.js               ← createApp + Pinia + Router
 │   ├── chapters.js           ← 114 surah metadata
 │   ├── router/index.js       ← 3 routes (nested under default layout)
-│   ├── layouts/default.vue   ← app shell (icon rail + collapsible sidebar + full-height MushafSlider)
-│   ├── components/           ← 16 components (≈11 active, incl. OfflinePrep)
-│   ├── stores/               ← 4 stores (2 active, 2 legacy)
-│   ├── services/             ← API wrappers + localPageService, fontService, offlinePackService
+│   ├── layouts/default.vue   ← shell: floating top bar (click main to toggle) + overlay sidebar + full-bleed MushafSlider
+│   ├── components/           ← 16 components (12 active, incl. OfflinePrep, TasmeeDock)
+│   ├── stores/               ← 5 stores (3 active incl. tasmeeStore, 2 legacy)
+│   ├── services/             ← APIs + localPageService, fontService, offlinePackService, tasmee/ pipeline
 │   ├── utils/                ← hand-maintained Quran datasets
 │   ├── views/                ← 3 stub views (never rendered)
 │   └── assets/               ← Tailwind entry + base CSS
 ├── index.html                ← RTL shell, anti-flicker theme script, font-faces
-├── vite.config.js            ← Vue, DevTools, PWA/Workbox, `@` alias
+├── vite.config.js            ← Vue, DevTools, PWA/Workbox (precache + tasmee-model cache), `@` alias
 ├── tailwind.config.js        ← dark mode `class`, fonts, colors
 ├── postcss.config.js
 ├── jsconfig.json             ← `@/*` path alias for editor
@@ -121,6 +127,10 @@ Full file-by-file reference: **[FILES.md](./FILES.md)**.
 | **Verse key** | Identifier `"surah:ayah"` (e.g. `2:255`). |
 | **Location** | Word-level identifier `"surah:ayah:word"` (e.g. `2:255:3`). |
 | **SW / Workbox** | Service Worker; Workbox is the caching library used by the PWA plugin. |
+| **Tasmee (تسميع)** | Recitation from memory with the text hidden; here the offline verification mode using the local phoneme model. |
+| **Mutashabih (متشابه)** | Similar/ambiguous verses or words where recitation cannot be uniquely verified by alignment; flagged amber as a position to check with a teacher. |
+| **CTC / phoneme token** | Connectionist Temporal Classification output of the model — a sequence of Quran phoneme token ids (251 vocab, blank 250) aligned to reference consonant skeletons. |
+| **ONNX / ORT** | Open Neural Network Exchange model format and `onnxruntime-web` (WASM) inference runtime, run locally in a worker. |
 
 ---
 

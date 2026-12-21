@@ -24,8 +24,10 @@ npm run dev          # start Vite dev server (http://localhost:5173)
 npm run build        # production build → dist/
 npm run preview      # preview the production build
 npm run format       # Prettier over src/
-npm run data:fetch   # (re)generate public/data/pages/*.json from quran.com
-npm run data:validate # validate the generated page dataset
+npm run data:fetch   # (re)generate public/data/pages/*.json from quran.com (v1 layout)
+npm run data:augment # merge tasmee reference → schema v2 page JSON + manifest
+npm run data:validate # validate the generated page dataset (schema v2 + tasmee)
+npm run test:tasmee  # Node self-checks for tasmee alignment/fbank/resampler
 ```
 
 ### Important: cross-platform `node_modules`
@@ -99,6 +101,14 @@ npm install --no-save @rollup/rollup-linux-x64-gnu@4.44.0
 - `src/chapters.js` (114 entries), `src/utils/FPCH.js` (114), `src/utils/JUZ.js` (30).
 - These are hand-maintained. A safer long-term approach is generating them from the installed `quran-json` package.
 
+### Update tasmee reference / alignment
+1. Reference tokens live in `scripts/data/tasmee-verses.json` (keyed by verse: `w` words, `t` base64 token ids, `b` bounds, optional `m` mut indices).
+2. Token vocabulary/skeleton normalizer: `src/services/tasmee/tokenTable.js` and `skeleton.js` (must match `public/models/tokens.txt`).
+3. Run `npm run data:augment` to rewrite page `tasmee` fields + manifest, then `npm run data:validate`.
+4. Run `npm run test:tasmee` for aligner/fbank/resampler checks.
+5. Alignment/scoring logic lives in `src/services/tasmee/aligner.js` (semi-global DP; word verdicts); UI mapping/gating lives in `MushafPage.vue`.
+6. If the model/I/O changes, update `public/models/model-io.json` and the bundled `src/services/tasmee/modelIo.json`, bump model files, and clear Cache Storage `tasmee-model` in the browser.
+
 ---
 
 ## 5. Debugging tips
@@ -114,6 +124,10 @@ npm install --no-save @rollup/rollup-linux-x64-gnu@4.44.0
 | Theme flashes on load | Persisted key mismatch | `index.html` reads `quran_app_data_v2` |
 | PWA won't install | Missing icons | `public/pwa-*.png`, manifest |
 | Offline page fails | Page API not cached | `vite.config.js` runtimeCaching ([ISSUES #2](./ISSUES.md#2-offline-reading-broken-for-uncached-pages)) |
+| Tasmee mic error / no listening | Gesture/mic permission or AudioContext rate | `tasmeeStore.error`; `startAudioCapture` (16 kHz worklet or device-rate resample); local `/tasmee/worklet.js`; Firefox needs blob URLs for ORT, already handled |
+| Tasmee stuck loading model | Model/ORT fetch failed or cache mismatch | DevTools Network/Cache Storage `tasmee-model`; `/models/quran_phoneme_zipformer.onnx`, `/models/ort/*`; worker `sid` guard |
+| Tasmee false errors | Approximate model/alignment | Compare observed tokens with `tasmee` reference; word-initial hamzat wasl `ء` is tolerated; document as learning aid |
+| Tasmee UI words not masked | Page JSON missing `tasmee`/schema v2 | Check `pageData.tasmee`, `pageVerseOrder`, `glyphWordMap`; re-run `npm run data:augment` + rebuild bundles |
 | Build fails on rollup binary | Cross-platform node_modules | Section 2 above |
 
 ### Inspecting persisted state
@@ -122,15 +136,20 @@ Open DevTools → Application → Local Storage:
 - `quran_audio_data_v2` → audio prefs
 - `quran-bookmarks` → legacy (unused)
 
-Open DevTools → Application → IndexedDB → `quran-mushaf-pack`:
-- `pages` (count 604 when prep is complete), `fonts` (count 604), `meta` (`version: 1`)
-- To reset the prep screen: delete the database and reload.
+| Mechanism | Key / `CacheName` | Value |
+|-----------|--------------------|-------|
+| Offline pack (`quran-mushaf-pack`) | IDB stores `pages`, `fonts`, `meta` | 604 parsed schema v2 pages, 604 font ArrayBuffers, `meta.version = 2` |
+| Runtime SW caches | `mushaf-page-fonts`, `tasmee-model`, `quran-api-cache`, `quran-audio-cache` | on-demand fonts, ~83 MB tasmee ONNX+ORT, API metadata, audio |
+| Precache | Workbox precache | 617 entries / ~4.2 MB (app shell + schema v2 page JSON + worklet) |
+
+To reset the prep screen: delete IndexedDB `quran-mushaf-pack` and reload. To reset tasmee
+model download: delete Cache Storage `tasmee-model` and reload.
 
 ### Inspecting the service worker
 DevTools → Application → Service Workers / Cache Storage. Note `mushaf-page-fonts` (skip-mode
-on-demand fonts), `quran-api-cache`, `quran-audio-cache`; precache is 615 entries / ~1.80 MB.
-`/font-bundles/*.bin` are not SW-cached: the prep screen fetches them once and stores the
-contents in IndexedDB.
+on-demand fonts), `tasmee-model` (worker + SW cached ONNX/ORT), `quran-api-cache`,
+`quran-audio-cache`; precache is 617 entries / ~4.2 MB. `/font-bundles/*.bin` are not
+SW-cached: the prep screen fetches them once and stores the contents in IndexedDB.
 
 ---
 
@@ -154,7 +173,13 @@ Use this before shipping a change:
 - [ ] Bookmark click behavior is as expected (currently opens modal only).
 - [ ] Search ≥3 chars returns results; clicking navigates.
 - [ ] Dark mode toggles and survives reload with no flash.
-- [ ] `npm run build` passes; `dist/` generated (including `dist/font-bundles/` with 47 `.bin` files).
+- [ ] Clicking the main reader toggles the floating top bar; sidebar button opens overlay; **تسميع** button enters tasmee mode.
+- [ ] On tasmee page: words masked (ayah-number glyphs visible), audio player hidden, sidebar shows locked notice, word clicks/swipes disabled; bottom dock shows **بدء التسميع**.
+- [ ] Start tasmee with a microphone: model loads/compiles (first run downloads ~83 MB into Cache Storage `tasmee-model`), phase reaches **يستمع الآن**; reciting reveals words progressively with green/red/amber styling; **إيقاف والمراجعة** ends in review with untouched words muted; **إعادة المحاولة** restarts; exit restores normal reader.
+- [ ] Info popover shows model credit, no-profit license, local/privacy note, and teacher disclaimer.
+- [ ] Page 27 tasmee (merged-glyph `2:181`): all mapped words mask (130 displayed words / 125 mapped; 14 glyphs in `2:181`) with no errors.
+- [ ] Offline tasmee: after one tasmee session, kill preview server, reload, enter tasmee and start → reaches listening using cached model/ORT; Network shows no external requests.
+- [ ] `npm run test:tasmee` passes (19 checks); `npm run data:validate` passes; `npm run build` passes; `dist/` generated (including `dist/font-bundles/` with 47 `.bin` files).
 - [ ] After prep, turn off network (or kill preview) and reload: unvisited pages (e.g. 42, 250) render with correct fonts and **zero** requests to `/fonts/`, `/data/pages/` or `/font-bundles/` in the Network panel.
 - [ ] Skip mode offline: previously visited pages render; a never-opened page shows the font retry message.
 
@@ -162,7 +187,7 @@ Use this before shipping a change:
 
 ## 7. Build & deployment
 
-- Build output: `dist/` (gitignored). `predev`/`prebuild` run `scripts/pack-resources.mjs`, which generates `public/font-bundles/b1.bin … b47.bin` (~46.7 MB, gitignored) and reuses bundles newer than their page font/JSON sources; Vite copies them into `dist/font-bundles/`.
+- Build output: `dist/` (gitignored). `predev`/`prebuild` run `scripts/pack-resources.mjs`, which generates `public/font-bundles/b1.bin … b47.bin` (~49 MB, gitignored) and reuses bundles newer than their page font/JSON sources; Vite copies them into `dist/font-bundles/`.
 - If you change the page dataset or font files, `PACK_VERSION` in `offlinePackService.js` / `BUNDLE_FORMAT_VERSION` in `pack-resources.mjs` should be bumped when the format or bundled data changes; stored IndexedDB packs with an older version are cleared automatically.
 - Deploy target: Vercel (`quran-app-inky.vercel.app` per README).
 - `createWebHistory` requires SPA fallback rewrites on the host (serve `index.html` for unknown paths). Vercel usually handles this automatically for Vite SPAs; verify if adding real routes.
@@ -172,8 +197,8 @@ Use this before shipping a change:
 
 ## 8. Git notes
 
-- Current branch: `main` (also `master`, `origin/main`).
-- Recent history: init → UX improvements → player → readers → save states → readme.
+- Current branch: `preloaded` (also `page-data`, `main`, `master`; `origin/preloaded`, `origin/page-data`).
+- Recent history: init → UX improvements → player → readers → offline pack → full-bleed reader → tasmee (schema v2 pages + local ONNX pipeline).
 - Commit style is short lowercase phrases (e.g. `make player`, `ux improve 1`).
 - Working tree was clean at analysis time.
 
@@ -195,4 +220,4 @@ If you're new and want to help, these are high-value and low-risk:
 
 - Analyzed on **Linux**, Node **v24.15.0**, npm **11.12.1**.
 - `node_modules` initially contained a **Windows** Rollup binary; the Linux binary was installed to verify the build.
-- Production build verified: `109 modules transformed`, JS 300.47 kB (101.01 kB gzip) / CSS 44.83 kB (10.40 kB gzip), PWA precache 615 entries (1797.72 KiB), 47 generated font/page bundles (~46.7 MB).
+- Production build verified: `117 modules transformed`, JS 331.13 kB (111.79 kB gzip) / CSS 49.69 kB (11.34 kB gzip), worker `tasmeeWorker-*.js` 63.93 kB, PWA precache 617 entries (~4.2 MB), 47 generated font/page bundles (~49 MB), `npm run test:tasmee` 19/19, `npm run data:validate` valid.

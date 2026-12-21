@@ -4,14 +4,14 @@
  *
  * The reader needs two ~equal-sized files per page: the page font
  * (`public/fonts/p{N}.woff2`, ~78 KB) and the page JSON
- * (`public/data/pages/{N}.json`, ~1.6 KB). Fetching 604 × 2 files at first
- * launch means hundreds of requests; packing 13 pages into each bundle reduces
- * that to 47 requests (~1 MB each, ~46 MB total) with the same bytes.
+ * (`public/data/pages/{N}.json`, schema v2 ~5.7 KB avg incl. tasmee tokens). Fetching
+ * 604 × 2 files at first launch means hundreds of requests; packing 13 pages into
+ * each bundle reduces that to 47 requests (~1 MB each, ~49 MB total) with the same bytes.
  *
  * Output: `public/font-bundles/b1.bin … b47.bin` (gitignored, generated on
  * `predev` / `prebuild`). Format (little-endian):
  *
- *   magic     4 bytes  "QFB1"
+ *   magic     4 bytes  "QFB2"
  *   version   uint32   format version (must match PACK_VERSION on the client)
  *   count     uint32   number of entries
  *   entries × count:
@@ -34,8 +34,8 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const ROOT = path.resolve(__dirname, '..')
 const TOTAL_PAGES = 604
 const PAGES_PER_BUNDLE = 13
-const BUNDLE_FORMAT_VERSION = 1
-const MAGIC = 'QFB1'
+const BUNDLE_FORMAT_VERSION = 2
+const MAGIC = 'QFB2'
 
 const FONTS_DIR = path.join(ROOT, 'public/fonts')
 const PAGES_DIR = path.join(ROOT, 'public/data/pages')
@@ -92,7 +92,7 @@ async function readPage(page) {
     fs.readFile(path.join(FONTS_DIR, `p${page}.woff2`)),
   ])
   const data = JSON.parse(jsonRaw.toString('utf8'))
-  if (data?.page !== page || !Array.isArray(data.lines)) {
+  if (data?.page !== page || data.schemaVersion !== 2 || !Array.isArray(data.lines) || !data.tasmee) {
     throw new Error(`public/data/pages/${page}.json is invalid`)
   }
   if (fontRaw.length < 4) throw new Error(`public/fonts/p${page}.woff2 is empty`)

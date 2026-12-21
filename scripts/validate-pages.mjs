@@ -144,7 +144,95 @@ function validatePage(data, filePage) {
     warn('page starts with a basmalah line (usually a surah header precedes it)')
   }
 
-  return { errors, warnings, words }
+  if (data.schemaVersion !== 2) err(`schemaVersion is ${data.schemaVersion}, expected 2`)
+
+  const tasmee = validateTasmee(data, err)
+  return { errors, warnings, words, tasmee }
+}
+
+function validateTasmee(data, err) {
+  const stats = { verses: 0, words: 0, tokens: 0, mutWords: 0 }
+  if (!data.tasmee || typeof data.tasmee !== 'object' || Array.isArray(data.tasmee)) {
+    err('tasmee must be an object keyed by verse')
+    return stats
+  }
+  // Collect displayed glyph pieces per verse in reading order.
+  const byVerse = new Map()
+  for (const line of data.lines) {
+    if (line.type !== 'words') continue
+    for (const [key, glyphs] of line.runs) {
+      if (!byVerse.has(key)) byVerse.set(key, [])
+      byVerse.get(key).push(...glyphs)
+    }
+  }
+  for (const [key, entry] of Object.entries(data.tasmee)) {
+    const at = `tasmee[${key}]`
+    if (!byVerse.has(key)) {
+      err(`${at}: verse does not appear on this page`)
+      continue
+    }
+    if (!entry || typeof entry !== 'object') {
+      err(`${at}: not an object`)
+      continue
+    }
+    if (!Array.isArray(entry.words) || entry.words.length === 0) {
+      err(`${at}: words must be a non-empty array`)
+      continue
+    }
+    const n = entry.words.length
+    if (entry.words.some((w) => typeof w !== 'string' || w.length === 0)) {
+      err(`${at}: empty or non-string word`)
+    }
+    if (typeof entry.tokens !== 'string' || !/^[A-Za-z0-9+/]*={0,2}$/.test(entry.tokens)) {
+      err(`${at}: tokens must be base64`)
+    }
+    const tokenLen = Buffer.from(entry.tokens, 'base64').length
+    if (!Array.isArray(entry.bounds) || entry.bounds.length !== n + 1) {
+      err(`${at}: bounds length must be words+1`)
+    } else {
+      if (entry.bounds[0] !== 0 || entry.bounds[n] !== tokenLen) {
+        err(`${at}: bounds must start at 0 and end at ${tokenLen}`)
+      }
+      for (let i = 0; i < n; i++) {
+        if (!isInt(entry.bounds[i], 0, tokenLen) || !isInt(entry.bounds[i + 1], 0, tokenLen)) {
+          err(`${at}: bounds[${i}] not integer`)
+        } else if (entry.bounds[i + 1] <= entry.bounds[i]) {
+          err(`${at}: word ${i} has no tokens`)
+        }
+      }
+    }
+    if (entry.mut !== undefined) {
+      if (!Array.isArray(entry.mut)) err(`${at}: mut must be array`)
+      else {
+        const seen = new Set()
+        for (const i of entry.mut) {
+          if (!isInt(i, 0, n - 1)) err(`${at}: invalid mut index ${i}`)
+          else if (seen.has(i)) err(`${at}: duplicate mut index ${i}`)
+          else seen.add(i)
+        }
+        stats.mutWords += entry.mut.length
+      }
+    }
+    const glyphs = byVerse.get(key)
+    if (entry.gmap !== undefined) {
+      if (!Array.isArray(entry.gmap) || entry.gmap.some((x) => !isInt(x, 1, 100))) {
+        err(`${at}: gmap must be positive integer array`)
+      } else if (glyphs.length !== entry.gmap.length + 1) {
+        err(`${at}: gmap length does not match displayed glyphs`)
+      } else if (entry.gmap.reduce((a, b) => a + b, 0) !== n) {
+        err(`${at}: gmap sum is not word count`)
+      }
+    } else if (glyphs.length !== n + 1) {
+      err(`${at}: verse has ${glyphs.length} glyphs, expected ${n + 1} (words + ayah marker)`)
+    }
+    stats.verses++
+    stats.words += n
+    stats.tokens += tokenLen
+  }
+  for (const key of byVerse.keys()) {
+    if (!data.tasmee[key]) err(`tasmee missing verse ${key}`)
+  }
+  return stats
 }
 
 async function fetchRaw(page) {
@@ -185,6 +273,7 @@ async function main() {
   let totalBytes = 0
   let totalGzip = 0
   let checked = 0
+  const tasmeeTotals = { words: 0, verses: 0, tokens: 0, mutWords: 0 }
 
   for (const name of names) {
     const filePage = Number(name.replace(/\.json$/, ''))
@@ -208,6 +297,12 @@ async function main() {
     const result = validatePage(data, filePage)
     totalWords += result.words
     checked++
+    if (result.tasmee) {
+      tasmeeTotals.words += result.tasmee.words
+      tasmeeTotals.verses += result.tasmee.verses
+      tasmeeTotals.tokens += result.tasmee.tokens
+      tasmeeTotals.mutWords += result.tasmee.mutWords
+    }
     for (const e of result.errors) errors.push(`page ${filePage}: ${e}`)
     for (const w of result.warnings) warnings.push(`page ${filePage}: ${w}`)
   }
@@ -222,7 +317,17 @@ async function main() {
     else errors.push(msg)
   }
   if (manifest) {
-    if (manifest.schemaVersion !== 1) errors.push(`manifest: schemaVersion is ${manifest.schemaVersion}, expected 1`)
+    if (manifest.schemaVersion !== 2) errors.push(`manifest: schemaVersion is ${manifest.schemaVersion}, expected 2`)
+    if (manifest.tasmee) {
+      if (manifest.tasmee.words !== tasmeeTotals.words && !args.allowPartial) {
+        errors.push(`manifest: tasmee.words ${manifest.tasmee.words} != pages ${tasmeeTotals.words}`)
+      }
+      if (manifest.tasmee.mutashabihWords !== tasmeeTotals.mutWords && !args.allowPartial) {
+        errors.push(`manifest: tasmee.mutashabihWords ${manifest.tasmee.mutashabihWords} != pages ${tasmeeTotals.mutWords}`)
+      }
+    } else if (!args.allowPartial) {
+      errors.push('manifest: tasmee summary missing')
+    }
     if (!args.allowPartial && manifest.pages !== TOTAL_PAGES) {
       errors.push(`manifest: pages is ${manifest.pages}, expected ${TOTAL_PAGES}`)
     }
@@ -265,6 +370,7 @@ async function main() {
   console.log('\n=== Page dataset validation ===')
   console.log(`Pages checked : ${checked}`)
   console.log(`Total words   : ${totalWords.toLocaleString()}`)
+  console.log(`Tasmee data   : ${tasmeeTotals.verses} verses, ${tasmeeTotals.words.toLocaleString()} words, ${tasmeeTotals.tokens.toLocaleString()} tokens, ${tasmeeTotals.mutWords} mutashabih words`)
   console.log(`Total size    : ${(totalBytes / 1024).toFixed(1)} KB raw, ${(totalGzip / 1024).toFixed(1)} KB gzip`)
   console.log(`Avg per page  : ${(totalBytes / Math.max(1, checked)).toFixed(0)} B raw, ${(totalGzip / Math.max(1, checked)).toFixed(0)} B gzip`)
   if (manifest) console.log(`Manifest      : ${manifest.pages} pages, ${manifest.totalWords} words`)

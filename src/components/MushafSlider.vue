@@ -7,7 +7,8 @@
     :slides-per-group="slidesPerGroup"
     :space-between="spaceBetween"
     :mousewheel="false"
-    :keyboard="true"
+    :keyboard="!tasmeeStore.enabled"
+    :allow-touch-move="!tasmeeStore.enabled"
     :initial-slide="initialSlide"
     :virtual="virtualOptions"
     @swiper="onSwiperInit"
@@ -33,9 +34,11 @@ import MushafPage from '@/components/MushafPage.vue'
 import localPageService from '@/services/localPageService'
 import fontService from '@/services/fontService'
 import { useQuranStore } from '@/stores/quranStore'
+import { useTasmeeStore } from '@/stores/tasmeeStore'
 const modules = [Virtual, Mousewheel, Keyboard]
 const TOTAL_PAGES = 604
 const store = useQuranStore()
+const tasmeeStore = useTasmeeStore()
 // Swiper instance reference
 const swiperEl = ref(null)
 const swiper = ref(null)
@@ -99,6 +102,13 @@ const onSwiperInit = (swiperInstance) => {
 // Handle page change
 const onSlideChange = () => {
   if (swiper.value) {
+    // Tasmee locks the reader to the session page (words/refs belong to it).
+    if (tasmeeStore.enabled) {
+      if (swiper.value.activeIndex !== currentPage.value - 1) {
+        swiper.value.slideTo(currentPage.value - 1, 0)
+      }
+      return
+    }
     store.setCurrentPage(swiper.value.activeIndex + 1)
     preloadAround(currentPage.value)
   }

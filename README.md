@@ -17,6 +17,7 @@ A modern web application for displaying the Holy Quran (Hafs recitation) with a 
 - **🔍 محرك بحث ذكي**: ابحث عن السور، الآيات، أو أرقام الصفحات والوصول إليها بلمحة بصر.
 - **🌙 الوضع الليلي (Dark Mode)**: قراءة مريحة للعين في ظروف الإضاءة الضعيفة.
 - **💾 حفظ الحالة (Persistence)**: التطبيق يتذكر آخر صفحة قرأتها، القارئ المفضل، ووضع الرؤية الخاص بك تلقائياً.
+- **🎙️ وضع التسميع (Tasmee)**: تحقق محلي بالكامل من الحفظ (دون إرسال الصوت لأي خادم) عبر نموذج صوتي محلي ONNX؛ تُخفى كلمات الصفحة ثم تُكشف تدريجيًا مع نتائج تقديرية (مطابق / خطأ / موضع متشابه) ومراجعة نهائية. النتائج تقديرية للمساعدة التعليمية وقد تخطئ ولا تُغني عن العرض على معلم.
 - **📱 تطبيق ويب تقدمي (PWA)**: إمكانية تثبيت التطبيق على الهاتف والعمل بدون إنترنت (Offline Support).
 - **🔖 العلامات المرجعية**: حفظ الآيات الهامة للعودة إليها لاحقاً بسهولة.
 
@@ -70,7 +71,7 @@ A modern web application for displaying the Holy Quran (Hafs recitation) with a 
 Detailed engineering documentation lives in [`docs/`](./docs/README.md):
 
 - [Project status](./docs/STATUS.md) — what works, metrics, build health
-- [Architecture](./docs/ARCHITECTURE.md) — rendering pipeline, audio, state
+- [Architecture](./docs/ARCHITECTURE.md) — rendering pipeline, tasmee local pipeline, audio, state
 - [File reference](./docs/FILES.md) — purpose of every file
 - [APIs & data](./docs/API_AND_DATA.md) — endpoints, schemas, persistence
 - [Issues & roadmap](./docs/ISSUES.md) — bugs, debt, prioritized plan
@@ -82,6 +83,12 @@ Detailed engineering documentation lives in [`docs/`](./docs/README.md):
 ## 📄 الترخيص | License
 
 هذا المشروع متاح تحت رخصة MIT.
+
+نموذج التسميع الصوتي `quran-phoneme-zipformer` (ملفات `public/models/*`) مملوك لمؤلفيه
+(Quran-Lab / Muno459) ومرخّص تحت **Quran-Lab No-Profit License 1.1** للاستخدام الحر غير
+الربحي (لا إعلانات ولا اشتراكات ولا مدفوعات). الترخيص الكامل في
+[`public/models/LICENSE`](./public/models/LICENSE). التطبيق مجاني بالكامل ولا يُرسل الصوت
+إلى أي خادم.
 
 ---
 

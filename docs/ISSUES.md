@@ -20,7 +20,7 @@
 | 8 | 🟡 | Dead files with latent errors | Cleanup |
 | 9 | 🟡 | Duplicate bookmark stores / unused deps | Cleanup |
 | 10 | 🟠 | Settings UI missing; stored settings unused | Feature |
-| 11 | 🟠 | No tests, lint, or type checking | Quality |
+| 11 | 🟠 | No full-app tests, lint, or type checking (tasmee has Node self-checks) | Quality |
 | 12 | 🟡 | Swiper `virtual` configured but unused | Perf |
 | 13 | 🟡 | Audio lacks progress/seek; refetches per ayah | Audio |
 | 14 | 🟡 | Hard-coded audio reciter in modal | Audio |
@@ -30,6 +30,7 @@
 | 18 | 🟡 | Accessibility gaps | A11y |
 | 19 | 🟡 | Starter CSS leftovers may affect layout | Styling |
 | 20 | 🟡 | Modal refetches on every open | Perf |
+| 21 | 🟠 | Tasmee verdicts are approximate; model/alignment false errors | Tasmee |
 
 ---
 
@@ -43,15 +44,15 @@
 ### 3. Precache size — ✅ Fixed (fonts on demand + one-time offline pack)
 - **Was:** `globPatterns` included `woff2`, so all 604 page fonts (~46 MB) were precached at
   install: `precache 1222 entries (49192 KiB)`.
-- **Now:** only the app shell, the 604 page JSON files and the two small header fonts are
-  precached → `615 entries / ~1.80 MB`. Page fonts are fetched on demand
+- **Now:** only the app shell, the 604 page JSON files (schema v2, ~3.44 MB) and the two small
+  header fonts are precached → `617 entries / ~4.2 MB`. Page fonts are fetched on demand
   (`fontService.ensureFont`) and runtime-cached with `CacheFirst` (1 year), so each font
   downloads once, on first view, then works offline. The bytes are fetched with `fetch()`
   and registered as a `FontFace`, because Chromium's CSS font loader bypasses the service
   worker and failed offline even when the font was cached. `MushafSlider` warms ±1 fonts
   after the swipe settles; only visible pages (±1) load fonts eagerly.
 - **Offline pack (option for the whole Mushaf):** a first-launch start screen (`OfflinePrep.vue`)
-  offers **تحميل المصحف الآن** — 47 bundles of 13 pages (page JSON + font, ~46.7 MB total,
+  offers **تحميل المصحف الآن** — 47 `QFB2` bundles of 13 pages (page JSON + font, ~49 MB total,
   generated into gitignored `public/font-bundles/` by `scripts/pack-resources.mjs`). The download
   stores all 604 parsed page records + font `ArrayBuffer`s in IndexedDB (`quran-mushaf-pack`),
   can be paused/resumed (stored bundles are skipped), and resumes after reload from partial state.
@@ -102,10 +103,14 @@
 - **Fix:** Build a settings panel (translation picker, font size, theme, reciter) and wire values into `AyahModal` and `MushafPage` font sizing.
 - **Effort:** M
 
-### 11. No tests, lint, or type checking
-- **Evidence:** No test runner, ESLint config, or TS. `package.json` has only dev/build/preview/format.
-- **Symptom:** Regressions are easy; refactors are risky.
-- **Fix:** Add Vitest for pure logic (chapter next/prev, line grouping, juz lookup) and ESLint + `eslint-plugin-vue`. Optionally migrate to TS incrementally.
+### 11. No full-app tests, lint, or type checking
+- **Evidence:** No full-app test runner, ESLint config, or TS. `package.json` now has
+  `test:tasmee` (`scripts/test-tasmee.mjs`, 19 Node checks covering aligner cases, token
+  vocab, streaming fbank vs offline, resampler block boundaries); browser flows (offline pack,
+  tasmee E2E with fake/real audio) were verified via WebDriver scripts outside the repo.
+- **Symptom:** Regressions outside tasmee pure logic are easy; refactors are risky.
+- **Fix:** Add Vitest (or convert the Node self-checks) for pure logic + component tests, and
+  ESLint + `eslint-plugin-vue`. Optionally migrate to TS incrementally.
 - **Effort:** M
 
 ---
@@ -174,6 +179,21 @@
 - **Fix:** Add an in-memory cache keyed by `verse_key` (or rely on the SW cache). Consider `Promise.all`.
 - **Effort:** S
 
+### 21. Tasmee verdicts are approximate
+- **Evidence:** `tasmeeWorker.js` runs `quran-phoneme-zipformer` greedily (CTC argmax) and
+  `aligner.js` does semi-global consonant-skeleton DP; any substituted/deleted consonant marks
+  the whole word `err`. Real recitation tests showed omitted word-initial hamzat wasl `ء`
+  (now tolerated for words starting with `ٱ`) and occasional consonant confusions (e.g. `ض`↔`د`).
+  Camera/mic quality, madd length, tajweed, and mutashabihat are not graded; `mutashabih`
+  words are flagged but cannot be uniquely verified. First tasmee use downloads ~83 MB model +
+  ORT (`tasmee-model` cache), uses CPU/WASM inference in a worker, and the UI explicitly says
+  results can be wrong and do not replace a teacher.
+- **Symptom:** Valid recitation can be marked `err`; results are a learning aid only.
+- **Fix/next:** collect real recitation samples and tune alignment tolerances (or add soft
+  warnings for near-matches), expose model/cache management in settings, keep the teacher
+  disclaimer prominent. Do not present verdicts as final grading.
+- **Effort:** M–L
+
 ---
 
 ## Roadmap
@@ -198,12 +218,15 @@
 - [ ] Settings panel: translation, font size, theme, reciter (#10)
 - [ ] Audio progress bar + seek (#13)
 - [ ] Accessibility pass (#18)
+- [ ] Improve tasmee alignment tolerance + model/cache settings (#21)
 
 ### Phase 3 — Sustainability (~ongoing)
 - [ ] Add Vitest + ESLint (#11)
+- [ ] Extend tests to browser E2E for offline pack + tasmee
 - [ ] Decide routing: delete or restructure (#5)
 - [ ] Generate `chapters`/`FPCH`/`JUZ` from `quran-json` to prevent drift
 - [x] Document data update procedure ([PAGE_DATA_PIPELINE.md](./PAGE_DATA_PIPELINE.md))
+- [x] Tasmee local ONNX pipeline + schema v2 page data + model license/credits (#21 docs)
 
 ---
 

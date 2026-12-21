@@ -11,10 +11,13 @@
     "preview": "vite preview",
     "format": "prettier --write src/",
     "data:fetch": "node scripts/fetch-pages.mjs",
+    "data:augment": "node scripts/augment-pages.mjs",
     "data:validate": "node scripts/validate-pages.mjs",
-    "resources:pack": "node scripts/pack-resources.mjs"
+    "resources:pack": "node scripts/pack-resources.mjs",
+    "test:tasmee": "node scripts/test-tasmee.mjs"
   },
   "dependencies": {
+    "onnxruntime-web": "^1.22.0",
     "pinia": "^3.0.1",
     "pinia-plugin-persistedstate": "^4.7.1",
     "quran-json": "^3.1.2",

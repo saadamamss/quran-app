@@ -2,7 +2,8 @@
   <template v-if="appReady">
     <router-view />
     <AyahModal />
-    <AudioPlayer />
+    <AudioPlayer v-if="!tasmeeStore.enabled" />
+    <TasmeeDock />
   </template>
   <OfflinePrep v-else @done="appReady = true" />
 </template>
@@ -13,9 +14,12 @@ import { RouterView } from 'vue-router'
 import OfflinePrep from '@/components/OfflinePrep.vue'
 import AyahModal from '@/components/AyahModal.vue'
 import AudioPlayer from '@/components/AudioPlayer.vue'
+import TasmeeDock from '@/components/TasmeeDock.vue'
 import { useQuranStore } from '@/stores/quranStore'
+import { useTasmeeStore } from '@/stores/tasmeeStore'
 
 const store = useQuranStore()
+const tasmeeStore = useTasmeeStore()
 const appReady = ref(false)
 
 onMounted(() => {

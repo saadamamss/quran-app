@@ -1,16 +1,17 @@
 <template>
   <div
     class="mushaf-page bg-[#f9f7f0] dark:bg-[#1a1a1a] transition-colors duration-300 relative overflow-hidden"
-    :class="{
-      'border-r-4 border-black/5': pageNumber % 2 !== 0,
-      'border-l-4 border-black/5': pageNumber % 2 === 0,
-    }"
+    :class="[
+      {
+        'border-r-4 border-black/5': pageNumber % 2 !== 0,
+        'border-l-4 border-black/5': pageNumber % 2 === 0,
+      },
+      { 'tasmee-mode': tasmeeActive },
+    ]"
     v-if="isActive || isPreloaded"
   >
-    <!-- Background Texture Overlay -->
-    <div
-      class="absolute inset-0 opacity-[0.03] pointer-events-none mix-blend-multiply bg-[url('https://www.transparenttextures.com/patterns/paper-fibers.png')]"
-    ></div>
+    <!-- Background Texture Overlay (local CSS pattern: no external requests) -->
+    <div class="paper-texture absolute inset-0 opacity-[0.03] pointer-events-none mix-blend-multiply"></div>
 
     <div v-if="loading" class="h-full flex items-center justify-center">
       <div class="flex flex-col items-center gap-3">
@@ -107,22 +108,26 @@
                     `word verse_${run[0]} transition-all duration-200 cursor-pointer text-emerald-900/90 dark:text-emerald-100/90`,
                     {
                       'bg-emerald-600/20 dark:bg-emerald-400/30 rounded shadow-[0_0_12px_rgba(16,185,129,0.4)] scale-105 z-10':
-                        audioStore.currentAyahKey === run[0],
+                        !tasmeeActive && audioStore.currentAyahKey === run[0],
                     },
                     {
                       'bg-amber-500/10 dark:bg-amber-400/20 rounded border-b-2 border-amber-500/50':
+                        !tasmeeActive &&
                         quranStore.selectedAyahKey === run[0] &&
                         audioStore.currentAyahKey !== run[0],
                     },
                     {
                       'hover:bg-black/5 dark:hover:bg-white/5':
+                        !tasmeeActive &&
                         quranStore.selectedAyahKey !== run[0] &&
                         audioStore.currentAyahKey !== run[0],
                     },
+                    tasmeeActive ? wordClass(index, runIndex, wordIndex) : '',
                   ]"
+                  :title="tasmeeActive ? wordTitle(index, runIndex, wordIndex) : undefined"
                   @mouseover="wordhovered"
                   @mouseleave="wordunhovered"
-                  @click.stop="quranStore.setSelectedAyahKey(run[0])"
+                  @click.stop="onWordClick($event, run[0])"
                 >
                   {{ text }}
                 </span>
@@ -164,11 +169,14 @@ import localPageService from '@/services/localPageService'
 import fontService from '@/services/fontService'
 import { useQuranStore } from '@/stores/quranStore'
 import { useAudioStore } from '@/stores/audioStore'
+import { useTasmeeStore } from '@/stores/tasmeeStore'
+import { pageVerseOrder } from '@/services/tasmee/aligner'
 import Basmalah from './basmalah.vue'
 import { JUZ } from '@/utils/JUZ'
 
 const quranStore = useQuranStore()
 const audioStore = useAudioStore()
+const tasmeeStore = useTasmeeStore()
 const props = defineProps({
   pageNumber: {
     type: Number,
@@ -201,6 +209,119 @@ const juzName = computed(() => (pageData.value ? (JUZ[pageData.value.juz]?.name 
 const hizbLine = computed(() => pageData.value?.hizbLine ?? null)
 const hizbLabel = computed(() => pageData.value?.hizbLabel ?? '')
 const hizbNumber = computed(() => pageData.value?.hizb ?? '')
+
+// ------------------------------------------------------------------ tasmee
+const tasmeeActive = computed(
+  () => tasmeeStore.enabled && tasmeeStore.page === props.pageNumber,
+)
+
+// Map every displayed glyph span (line:run:word) to the flat reference word
+// index / indices it represents. Ayah-number glyphs map to null; the four
+// API-merged-glyph verses map one displayed glyph to several ref words (gmap).
+const glyphWordMap = computed(() => {
+  const page = pageData.value
+  if (!page?.tasmee) return null
+  const info = new Map()
+  let flat = 0
+  for (const key of pageVerseOrder(page)) {
+    const entry = page.tasmee[key]
+    if (!entry) continue
+    const gmap = entry.gmap || null
+    const totalDisplayed = (gmap ? gmap.length : entry.words.length) + 1
+    const prefix = gmap ? [0] : null
+    if (gmap) {
+      for (let i = 0; i < gmap.length; i++) prefix.push(prefix[i] + gmap[i])
+    }
+    info.set(key, { start: flat, gmap, prefix, totalDisplayed, offset: 0 })
+    flat += entry.words.length
+  }
+  const map = new Map()
+  ;(page.lines || []).forEach((line, lineIndex) => {
+    if (line.type !== 'words') return
+    line.runs.forEach(([key, glyphs], runIndex) => {
+      const verse = info.get(key)
+      if (!verse) return
+      glyphs.forEach((_, wordIndex) => {
+        const ordinal = verse.offset + wordIndex
+        const mapKey = `${lineIndex}:${runIndex}:${wordIndex}`
+        if (ordinal >= verse.totalDisplayed - 1) {
+          map.set(mapKey, null)
+        } else if (verse.gmap) {
+          const from = verse.start + verse.prefix[ordinal]
+          const count = verse.gmap[ordinal]
+          const indices = []
+          for (let t = 0; t < count; t++) indices.push(from + t)
+          map.set(mapKey, indices)
+        } else {
+          map.set(mapKey, verse.start + ordinal)
+        }
+      })
+      verse.offset += glyphs.length
+    })
+  })
+  return map
+})
+
+function wordVerdict(lineIndex, runIndex, wordIndex) {
+  const map = glyphWordMap.value
+  if (!map) return null
+  const mapped = map.get(`${lineIndex}:${runIndex}:${wordIndex}`)
+  if (mapped === null || mapped === undefined) return null
+  const indices = Array.isArray(mapped) ? mapped : [mapped]
+  const results = tasmeeStore.results
+  let anyErr = false
+  let anyMut = false
+  let mutMatched = true
+  let anyPending = false
+  for (const index of indices) {
+    const r = results[index]
+    if (!r || r.state === 'pending') anyPending = true
+    else if (r.state === 'err') anyErr = true
+    else if (r.state === 'mutashabih') {
+      anyMut = true
+      if (!r.matched) mutMatched = false
+    }
+  }
+  if (anyErr) return { state: 'err' }
+  if (anyMut) return { state: 'mutashabih', matched: mutMatched }
+  if (anyPending) return { state: 'pending' }
+  return { state: 'ok' }
+}
+
+function wordClass(lineIndex, runIndex, wordIndex) {
+  const verdict = wordVerdict(lineIndex, runIndex, wordIndex)
+  if (!verdict) return ''
+  if (verdict.state === 'pending') {
+    return tasmeeStore.phase === 'review' ? 'tasmee-review-pending' : 'tasmee-masked'
+  }
+  if (verdict.state === 'ok') return 'tasmee-ok'
+  if (verdict.state === 'err') return 'tasmee-err'
+  if (verdict.state === 'mutashabih') {
+    return verdict.matched ? 'tasmee-mutashabih' : 'tasmee-mutashabih tasmee-mut-miss'
+  }
+  return ''
+}
+
+function wordTitle(lineIndex, runIndex, wordIndex) {
+  const verdict = wordVerdict(lineIndex, runIndex, wordIndex)
+  if (!verdict) return undefined
+  switch (verdict.state) {
+    case 'pending':
+      return tasmeeStore.phase === 'review'
+        ? 'لم تُقرأ هذه الكلمة'
+        : 'كلمة مخفية حتى يتم التسميع'
+    case 'ok':
+      return 'مطابقة'
+    case 'err':
+      return 'لم تطابق — راجع مع معلمك'
+    case 'mutashabih':
+      return verdict.matched
+        ? 'موضع متشابه — تحقق منه مع معلمك'
+        : 'موضع متشابه لم يطابق — راجع مع معلمك'
+    default:
+      return undefined
+  }
+}
 
 // Load page data from the local dataset, and wait for the page font.
 // Rendering before the glyph font is ready shows garbage, so both must be
@@ -283,12 +404,19 @@ watch(
   { immediate: true },
 )
 
+const onWordClick = (event, verseKey) => {
+  if (tasmeeActive.value) return
+  quranStore.setSelectedAyahKey(verseKey)
+}
+
 const wordhovered = (e) => {
+  if (tasmeeActive.value) return
   Array.from(document.getElementsByClassName(e.target.className)).forEach((element) => {
     element.classList.add('hoverd')
   })
 }
 const wordunhovered = (e) => {
+  if (tasmeeActive.value) return
   Array.from(document.getElementsByClassName(e.target.className)).forEach((element) => {
     element.classList.remove('hoverd')
   })
@@ -296,6 +424,14 @@ const wordunhovered = (e) => {
 </script>
 
 <style scoped>
+.paper-texture {
+  background-image:
+    radial-gradient(rgba(0, 0, 0, 0.55) 0.5px, transparent 0.6px),
+    radial-gradient(rgba(0, 0, 0, 0.35) 0.5px, transparent 0.6px);
+  background-size: 7px 7px, 11px 11px;
+  background-position: 0 0, 3px 5px;
+}
+
 .mushaf-page {
   width: 100%;
   height: 100%;
@@ -320,6 +456,99 @@ const wordunhovered = (e) => {
 .word.hoverd {
   background-color: rgba(16, 185, 129, 0.05);
   border-radius: 2px;
+}
+
+/* ---------------------------------------------------------------- tasmee */
+.tasmee-mode .word {
+  cursor: default !important;
+  -webkit-user-select: none;
+  user-select: none;
+}
+
+/* Live: pending word is hidden but keeps its exact layout width. */
+.word.tasmee-masked {
+  color: transparent !important;
+  text-shadow: none !important;
+  background: linear-gradient(
+      100deg,
+      rgba(16, 185, 129, 0.1) 20%,
+      rgba(16, 185, 129, 0.24) 40%,
+      rgba(16, 185, 129, 0.1) 60%
+    )
+    !important;
+  background-size: 220% 100% !important;
+  border-radius: 4px;
+  box-shadow: inset 0 0 0 1px rgba(16, 185, 129, 0.12);
+  animation: tasmee-shimmer 1.8s ease-in-out infinite;
+}
+:global(.dark) .word.tasmee-masked {
+  background: linear-gradient(
+      100deg,
+      rgba(52, 211, 153, 0.12) 20%,
+      rgba(52, 211, 153, 0.26) 40%,
+      rgba(52, 211, 153, 0.12) 60%
+    )
+    !important;
+  background-size: 220% 100% !important;
+  box-shadow: inset 0 0 0 1px rgba(52, 211, 153, 0.16);
+}
+
+@keyframes tasmee-shimmer {
+  0% {
+    background-position: 100% 0;
+  }
+  100% {
+    background-position: -100% 0;
+  }
+}
+
+.word.tasmee-ok {
+  color: #047857 !important;
+  background: rgba(16, 185, 129, 0.13);
+  border-radius: 4px;
+}
+:global(.dark) .word.tasmee-ok {
+  color: #6ee7b7 !important;
+  background: rgba(16, 185, 129, 0.2);
+}
+
+.word.tasmee-err {
+  color: #be123c !important;
+  background: rgba(244, 63, 94, 0.13);
+  border-radius: 4px;
+  box-shadow: inset 0 -2px 0 rgba(244, 63, 94, 0.55);
+}
+:global(.dark) .word.tasmee-err {
+  color: #fda4af !important;
+  background: rgba(244, 63, 94, 0.22);
+}
+
+.word.tasmee-mutashabih {
+  color: #b45309 !important;
+  background: rgba(245, 158, 11, 0.16);
+  border-radius: 4px;
+  box-shadow: inset 0 -2px 0 rgba(245, 158, 11, 0.6);
+}
+:global(.dark) .word.tasmee-mutashabih {
+  color: #fcd34d !important;
+  background: rgba(245, 158, 11, 0.2);
+}
+.word.tasmee-mutashabih.tasmee-mut-miss {
+  box-shadow: inset 0 0 0 1px rgba(245, 158, 11, 0.75);
+  border-bottom: 2px dashed rgba(180, 83, 9, 0.75);
+}
+:global(.dark) .word.tasmee-mutashabih.tasmee-mut-miss {
+  border-bottom-color: rgba(252, 211, 77, 0.8);
+}
+
+/* Review: words never reached stay revealed but muted. */
+.word.tasmee-review-pending {
+  color: #9ca3af !important;
+  opacity: 0.75;
+  background: transparent !important;
+}
+:global(.dark) .word.tasmee-review-pending {
+  color: #6b7280 !important;
 }
 
 /* Ensure lines are responsive but maintain layout */

@@ -44,8 +44,25 @@ export default defineConfig({
           'fonts/sura_names.woff2',
           'fonts/UthmanicHafs1Ver18.woff2',
         ],
-        globIgnores: ['fonts/KfgqpcHafsUthmanicScriptRegular-*'],
+        globIgnores: ['fonts/KfgqpcHafsUthmanicScriptRegular-*', 'models/**'],
         runtimeCaching: [
+          {
+            // Tasmee phoneme model + local ORT WASM runtime (~83 MB). Cached on
+            // first use of tasmee (never precached and not part of the offline
+            // pack) so later tasmee sessions work offline.
+            urlPattern: /\/models\/.*\.(?:onnx|wasm|mjs)$/i,
+            handler: 'CacheFirst',
+            options: {
+              cacheName: 'tasmee-model',
+              expiration: {
+                maxEntries: 12,
+                maxAgeSeconds: 60 * 60 * 24 * 365, // 1 year
+              },
+              cacheableResponse: {
+                statuses: [0, 200],
+              },
+            },
+          },
           {
             // One font per Mushaf page (~78 KB). Downloaded on first view of
             // that page, then served from cache — including offline.

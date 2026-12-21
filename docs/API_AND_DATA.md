@@ -148,9 +148,38 @@ Used by `AyahModal.vue` (3 parallel-ish fetches per open) and `audioStore.js`.
 
 ---
 
-### 1.4 External texture
+### 1.4 External texture — removed
 
-`MushafPage.vue` loads `https://www.transparenttextures.com/patterns/paper-fibers.png` for a subtle paper overlay. Cosmetic; missing offline.
+`MushafPage.vue` previously loaded `https://www.transparenttextures.com/patterns/paper-fibers.png`
+for a subtle paper overlay. It was replaced by a **local CSS pattern** (`.paper-texture`,
+two small radial gradients); no external texture request is made and `externalResources` in
+E2E runs is empty.
+
+---
+
+### 1.5 Tasmee model assets — local (`/models/`, `/tasmee/`)
+
+No CDN/network host: tasmee inference assets are shipped from the app's own origin.
+
+| Path | Size | Purpose |
+|------|------|---------|
+| `public/models/quran_phoneme_zipformer.onnx` | ~72.7 MB | Quran phoneme Zipformer model (`quran-phoneme-zipformer` from `swaraadam/quran-phoneme-zipformer`, by Quran-Lab / Muno459) |
+| `public/models/ort/ort-wasm-simd-threaded.mjs` | ~20 KB | onnxruntime-web 1.22 WASM loader |
+| `public/models/ort/ort-wasm-simd-threaded.wasm` | ~11.2 MB | onnxruntime-web 1.22 WASM binary |
+| `public/models/tokens.txt` | ~2 KB | 251-token vocabulary (`<blank>` = 250) |
+| `public/models/model-io.json`, `src/services/tasmee/modelIo.json` | ~17 KB | Model I/O tensor names/shapes/cache states/chunking (61-frame chunks, shift 48, 80-dim fbank), bundled for the worker |
+| `public/models/LICENSE` | ~5.8 KB | Quran-Lab No-Profit License 1.1 (free non-commercial use; no sale/paid features/ads/profit; no attribution required, license file must be retained; hosted service cost-recovery only; share-alike) |
+| `public/tasmee/worklet.js` | ~1.6 KB | Local AudioWorklet capture processor (2048-sample mono chunks; precached) |
+
+The model is used only locally in the browser (free app, no ads/paywall/subscription) and
+credited in the `TasmeeDock` info panel with a warning that results are approximate and do not
+replace a teacher.
+
+**Caching:** `/models/*.{onnx,wasm,mjs}` are excluded from Workbox precache (`globIgnores`)
+and runtime-cached `CacheFirst` in Cache Storage `tasmee-model` (12 entries, 1 year). The
+worker additionally fetches and `cache.put`s the model + ORT files itself (same cache name)
+so they work offline once cached even if the service worker is not controlling the worker
+request; it serves ORT `.mjs`/`.wasm` via blob URLs and model bytes as `Uint8Array`.
 
 ---
 
@@ -158,13 +187,20 @@ Used by `AyahModal.vue` (3 parallel-ish fetches per open) and `audioStore.js`.
 
 ### `public/data/` — generated page dataset (604 files + manifest)
 
-Precomputed, committed Mushaf page data produced by `scripts/fetch-pages.mjs` and checked by
+Precomputed, committed Mushaf page data produced by `scripts/fetch-pages.mjs`, augmented by
+`scripts/augment-pages.mjs` from `scripts/data/tasmee-verses.json` (schema v2), and checked by
 `scripts/validate-pages.mjs`. One minified JSON per page under `public/data/pages/{n}.json`
-(~1.6 KB average, ~965 KB raw / ~335 KB gzip total) plus `public/data/manifest.json`.
-Each file contains the page metadata (`juz`, `hizb`, `rub`, `surahs`, `firstVerse`,
-`hizbLine`, `hizbLabel`) and the 15 precomputed `lines[]` (word runs, basmalahs, surah
-headers, centering flags). This replaces the old runtime derivation from the quran.com page
-API. Full schema and rules: **[PAGE_DATA_PIPELINE.md](./PAGE_DATA_PIPELINE.md)**.
+(~3.44 MB raw total → ~4.2 MB with app shell precached) plus `public/data/manifest.json`.
+Each file contains `schemaVersion: 2`, page metadata (`juz`, `hizb`, `rub`, `surahs`,
+`firstVerse`, `hizbLine`, `hizbLabel`), the 15 precomputed `lines[]` (word runs, basmalahs,
+surah headers, centering flags), and `tasmee` (per-verse normal Arabic words, base64 reference
+phoneme token ids, per-word bounds, mutashabih word indices, and `gmap` for four merged-glyph
+verses). This replaces the old runtime derivation from the quran.com page API. Full schema and
+rules: **[PAGE_DATA_PIPELINE.md](./PAGE_DATA_PIPELINE.md)**.
+
+`scripts/data/tasmee-verses.json` is the committed tasmee reference keyed by verse
+(`{ w: words, t: base64 tokens, b: bounds, m?: mut indices }`): 6,236 verses, 77,433 words,
+311,886 tokens, 259 mutashabih verses / 684 flagged words.
 
 The remaining datasets below are **hand-maintained** JS modules. Keep them in sync if the
 Mushaf edition changes; the generator also reads `CLines.js` and `Hizb.js`.
@@ -222,7 +258,7 @@ Total `public/fonts` size ≈ **49 MB**, **610 files** (604 page fonts + 6 extra
 | `quran_audio_data_v2` | `audioStore` | `{ reciter, isContinuous }` |
 | `quran-bookmarks` | legacy `stores/bookmarks.js` | unused |
 
-**What is NOT persisted:** `selectedAyahKey`, `pageFirstVerseKeys`, `swiperEl`, playback position, scroll/zoom, search history.
+**What is NOT persisted:** `selectedAyahKey`, `pageFirstVerseKeys`, `swiperEl`, playback position, scroll/zoom, search history, and all tasmee session state (`tasmeeStore` is in-memory only; the model cache is Cache Storage, not localStorage).
 
 ### IndexedDB — offline pack (`quran-mushaf-pack`, DB version 1)
 
@@ -230,15 +266,29 @@ Total `public/fonts` size ≈ **49 MB**, **610 files** (604 page fonts + 6 extra
 |-------|-----|-------|
 | `pages` | page number `1..604` | parsed lean page JSON object |
 | `fonts` | page number `1..604` | `ArrayBuffer` (woff2 font bytes) |
-| `meta` | `'version'` | integer pack format version (`PACK_VERSION = 1`) |
+| `meta` | `'version'` | integer pack format version (`PACK_VERSION = 2`) |
 
-Written by `offlinePackService.downloadPack()` from 47 bundles (`/font-bundles/b1.bin … b47.bin`,
-13 pages each). One transaction per bundle stores its 13 pages + 13 fonts; existing keys are
-skipped, so downloads are resumable. `meta.version` mismatch clears the pack (bump
-`PACK_VERSION` and the bundle format version in `scripts/pack-resources.mjs` when the bundled
-resources/format change). `localPageService` and `fontService` read from here first, falling back
-to network fetch when an entry is absent. Firefox IDB `ArrayBuffer`s come from another realm
-(`instanceof ArrayBuffer` is false), so `getFont` checks the `Object.prototype.toString` tag.
+Written by `offlinePackService.downloadPack()` from 47 `QFB2` bundles (`/font-bundles/b1.bin …
+b47.bin`, 13 pages each, ~49 MB total: ~46.7 MB fonts + ~3.3 MB schema v2 JSON; bundle
+magic `QFB2`, format version 2). One transaction per bundle stores its 13 pages + 13 fonts;
+existing keys are skipped, so downloads are resumable. `meta.version` mismatch clears the pack
+(bump `PACK_VERSION` and `BUNDLE_FORMAT_VERSION` + `MAGIC` in `scripts/pack-resources.mjs`
+when the bundled resources/format change). `localPageService` and `fontService` read from here
+first, falling back to network fetch when an entry is absent. Firefox IDB `ArrayBuffer`s come
+from another realm (`instanceof ArrayBuffer` is false), so `getFont` checks the
+`Object.prototype.toString` tag.
+
+### Cache Storage (`tasmee-model`)
+
+| Key | Value |
+|-----|-------|
+| `/models/quran_phoneme_zipformer.onnx` | ONNX model bytes (response stored by worker / Workbox) |
+| `/models/ort/ort-wasm-simd-threaded.mjs` | ORT WASM loader |
+| `/models/ort/ort-wasm-simd-threaded.wasm` | ORT WASM binary |
+
+First tasmee session downloads ~83 MB; subsequent sessions and offline use read from this cache
+(worker checks it before network). Not part of the 47-bundle IndexedDB pack. Workbox also keeps
+`mushaf-page-fonts`, `quran-api-cache`, `quran-audio-cache`, and the precache.
 
 ---
 
@@ -248,15 +298,19 @@ to network fetch when an entry is absent. Firefox IDB `ArrayBuffer`s come from a
 |----------|-----------|----------------|----------|
 | App JS/CSS/HTML | ✅ | — | ✅ |
 | Header/UI fonts (`sura_names`, `UthmanicHafs1Ver18`, `thuluth`) | ✅ | — | ✅ |
-| Local page JSON (`/data/pages/*.json`) | ✅ (~1 MB) | — | ✅ |
+| Local page JSON (`/data/pages/*.json`, schema v2) | ✅ (~3.44 MB + shell = 617 entries / ~4.2 MB) | — | ✅ |
 | All 604 page fonts | ❌ (~46 MB) | ✅ `CacheFirst` 1 year (`mushaf-page-fonts`, skip mode) | ✅ via prep pack (IDB); in skip mode ✅ after first view of that page, ❌ before |
 | Font/page bundles (`/font-bundles/*.bin`) | ❌ | ❌ | not needed after prep pack is stored in IDB |
+| Tasmee model + local ORT (`/models/*.onnx/.wasm/.mjs`) | ❌ | ✅ `CacheFirst` 1 year (`tasmee-model`) + worker Cache API | ✅ after first tasmee session (~83 MB download once) |
+| Tasmee worklet (`/tasmee/worklet.js`) | ✅ | — | ✅ |
 | alquran.cloud API | ❌ | ✅ `CacheFirst` 30d | ✅ after first use |
 | islamic.network audio | ❌ | ✅ `CacheFirst` 7d | ✅ after first play |
 | qurancdn page API | ❌ | ❌ | — no longer used at runtime |
-| transparenttextures PNG | ❌ | ❌ | ❌ (cosmetic) |
+| transparenttextures PNG | — | — | removed (local CSS `.paper-texture`) |
 
 **Impact:** page text comes from the app's own origin (precached JSON + IndexedDB offline pack),
 so reading works fully offline with no CORS dependency. With the pack completed, all 604 pages
 and fonts come from IndexedDB with **zero page/font network requests**; if the pack is skipped,
-fonts remain cache-on-first-view via the service worker. See [ISSUES.md](./ISSUES.md).
+fonts remain cache-on-first-view via the service worker. The tasmee pipeline (mic → local
+worker → ONNX WASM) never sends audio over the network; the model and ORT runtime are cached
+on first use and then work offline. See [ISSUES.md](./ISSUES.md).

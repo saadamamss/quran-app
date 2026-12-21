@@ -26,7 +26,13 @@ flowchart TD
     FS --> R
     FS -. fallback .-> FT[(public/fonts/pN.woff2 via SW cache)]
     C --> K[AyahModal.vue]
-    C --> L[AudioPlayer.vue]
+    C --> L[AudioPlayer.vue - hidden while tasmee]
+    C --> TD[TasmeeDock.vue]
+    TD --> TS[Pinia: tasmeeStore]
+    TS --> TW[tasmeeWorker.js - ONNX WASM, cached model]
+    TS --> CAP[audioCapture.js + worklet.js]
+    TS --> AL[aligner.js]
+    H --> TS
     K --> M[(alquran.cloud API)]
     L --> M
     G <--> N[(Pinia: quranStore)]
@@ -49,17 +55,18 @@ Key idea: **`App.vue` gates the app on the one-time offline pack** (`OfflinePrep
    - **ready** (all 604 pages + fonts stored) → emits `done` immediately; the app mounts and every
      page reads from IndexedDB with **zero network requests**;
    - **not ready** → shows the Arabic start/prep screen with **تحميل المصحف الآن** (download 47
-     bundles, ~46.7 MB), **إيقاف مؤقت**, resumable progress, and **تخطي والمتابعة الآن** (skip and
+     bundles, ~49 MB), **إيقاف مؤقت**, resumable progress, and **تخطي والمتابعة الآن** (skip and
      use on-demand font fetching). On mount it re-applies the persisted theme class (idempotent).
 4. **Router** matches `/` → `layouts/default.vue` (the shell). `<router-view />`, `<AyahModal />`
    and `<AudioPlayer />` only render once `appReady` is true.
-5. **`layouts/default.vue`** uses a two-column shell (no top bar): a slim 64px icon **rail** on the
-   right edge (brand mark, sidebar toggle, Suwar / Juz / Bookmarks tabs, theme toggle) and the
-   collapsible 320px **sidebar** (search + tabs + lists). `<MushafSlider />` fills the remaining
-   height edge-to-edge as the full-height main area (no padding or rounded card), showing one
-   page at a time; on mobile the sidebar overlays content over a dim backdrop.
-   The old top header (app title, surah/juz/page status, no-op settings gear) is gone — the page
-   itself already shows surah/juz, and page status lives in the reader.
+5. **`layouts/default.vue`** uses a full-bleed reader shell: the Mushaf fills the viewport
+   edge-to-edge with no top bar at rest. Clicking the main area toggles a **floating top bar**
+   (hidden by default) with the brand, sidebar toggle, **تسميع** (tasmee) mic toggle, and
+   `<ThemeToggle />`. The **sidebar** is an overlay panel (opened from the top bar; dim backdrop
+   on mobile) containing `<SearchBar />` and Suwar / Juz / Bookmarks tabs. While tasmee is
+   active the sidebar shows a locked notice instead of tabs and the top bar closes; reading
+   controls/click-to-navigate are locked to the tasmee page. `<MushafSlider />` fills the
+   remaining height edge-to-edge (no padding or rounded card), showing one page at a time.
 
 > ⚠️ **Routing reality:** `default.vue` contains **no `<router-view>`**, so its child routes (`HomeView`, `SurahView`, `BookmarksView`) are never rendered. The app is effectively a single-screen Mushaf reader. See [ISSUES.md](./ISSUES.md#5-routing-is-dead).
 
@@ -142,14 +149,19 @@ sequenceDiagram
 5. **Words** — each word is a `<span>` with classes `word verse_{key}`; clicking sets
    `quranStore.selectedAyahKey`, which opens `AyahModal`. Highlighting is driven by
    `audioStore.currentAyahKey` (green glow) and `quranStore.selectedAyahKey` (amber underline).
+   In tasmee mode word clicks, hover highlights, audio highlighting, and swiper touch/keyboard
+   navigation are gated off; words are masked/unmasked with verdict classes instead (see 3.4).
 6. **Hizb marker** — `pageData.hizbLine` / `pageData.hizbLabel` / `pageData.hizb` drive the marker.
+7. **Paper texture** — `.paper-texture` is a local CSS radial-gradient pattern (no external
+   image request; the old transparenttextures PNG was removed).
 
 **Font economics:** 604 page fonts × ~78 KB ≈ **46 MB**. They are *not* precached by the service
 worker. There are two ways they reach the reader:
 
 - **Offline pack (one-time prep screen, default ask at first launch):** `scripts/pack-resources.mjs`
-  packs 13 pages per bundle — page JSON + font bytes — into **47 bundles** (`b1.bin … b47.bin`,
-  ~46.7 MB total, generated into gitignored `public/font-bundles/` on `predev`/`prebuild`).
+  packs 13 pages per bundle — page JSON (schema v2 + tasmee tokens) + font bytes — into
+  **47 `QFB2` bundles** (`b1.bin … b47.bin`, ~49 MB total, generated into gitignored
+  `public/font-bundles/` on `predev`/`prebuild`).
   `offlinePackService.downloadPack()` downloads the missing bundles (2 concurrent, retries,
   abortable), verifies every bundle, and stores each page's parsed JSON in the IDB `pages` store
   and font `ArrayBuffer` in `fonts` (one atomic transaction per bundle; resume skips stored
@@ -167,10 +179,11 @@ committed. See [PAGE_DATA_PIPELINE.md](./PAGE_DATA_PIPELINE.md#fonts-m4--offline
 
 Generation rules and schema: [PAGE_DATA_PIPELINE.md](./PAGE_DATA_PIPELINE.md).
 
-### 3.3 Data shape (lean page)
+### 3.3 Data shape (lean page, schema v2)
 
 ```jsonc
 {
+  "schemaVersion": 2,
   "page": 42,
   "juz": 3,
   "hizb": 5,
@@ -183,12 +196,123 @@ Generation rules and schema: [PAGE_DATA_PIPELINE.md](./PAGE_DATA_PIPELINE.md).
     { "type": "words", "runs": [["2:253", ["ﭑ ﭒ", "ﭓ", "ﭔ"]]] },
     { "type": "basmalah" },
     { "type": "surah", "chapter": 3 }
-  ]
+  ],
+  "tasmee": {
+    "2:253": {
+      "words": ["تِلْكَ", "ٱلرُّسُلُ", "..."],
+      "tokens": "<base64 uint8 reference phoneme token ids>",
+      "bounds": [0, 4, 9, "..."],
+      "mut": [2],
+      "gmap": [1, 1, 2, "..."] // only on 2:181, 8:6, 13:37, 37:130
+    }
+  }
 }
 ```
 
 `runs` are `[verseKey, [glyphText, …]]`; `glyphText` is the page-font text from the source
-API's `word.text`. Full schema notes: [PAGE_DATA_PIPELINE.md](./PAGE_DATA_PIPELINE.md).
+API's `word.text`. `tasmee` is additive per-verse recitation-reference data (normal Arabic
+words, token stream, per-word bounds, mutashabihat flags, optional merged-glyph map). Full
+schema notes: [PAGE_DATA_PIPELINE.md](./PAGE_DATA_PIPELINE.md).
+
+### 3.4 Tasmee (recitation verification / تسميع)
+
+Toggled from the floating top bar **تسميع** button (or ended with the close button on the
+bottom `TasmeeDock`). All inference runs locally; no audio leaves the device.
+
+```mermaid
+sequenceDiagram
+    participant U as User
+    participant D as TasmeeDock
+    participant TS as tasmeeStore
+    participant MP as MushafPage
+    participant AC as audioCapture + worklet
+    participant W as tasmeeWorker (ONNX WASM)
+    participant AL as aligner
+
+    U->>TS: toggle() on current page
+    TS->>TS: loadPage(page) -> buildPageReference(tasmee)
+    MP->>MP: mask all mapped words (tasmee-masked)
+    U->>D: بدء التسميع (start)
+    TS->>W: init {sid, modelUrl, wasmBase}
+    W->>W: fetch ONNX + ORT .mjs/.wasm via Cache API 'tasmee-model'
+    W-->>TS: model-loading/progress/compiling/ready
+    TS->>AC: startAudioCapture -> 16 kHz mono Float32 chunks
+    AC-->>W: audio {sid, samples}
+    W->>W: streaming fbank (80-dim) -> chunked Zipformer (61/48) -> greedy CTC
+    W-->>TS: tokens {sid, ids}
+    TS->>AL: alignObserved(ref, observedChars, final:false)
+    AL-->>TS: per-word pending/ok/err/mutashabih
+    TS-->>MP: progressive reveal + verdict classes
+    U->>D: إيقاف والمراجعة (stop)
+    TS->>W: end {sid}
+    W-->>TS: done {sid}
+    TS->>AL: alignObserved(..., final:true)
+    TS->>MP: review state (unheard words muted)
+```
+
+**Components / files:**
+
+- `src/stores/tasmeeStore.js` — session state (`enabled`, `page`, `phase`: `idle` →
+  `loading-model` → `compiling` → `starting` → `listening` → `finishing` → `review` /
+  `error`), worker orchestration, session ids (`sid`) to drop stale worker replies, results/
+  stats, `enable/disable/toggle/start/stop/restart`. Enabling stops audio playback, clears
+  selected ayah, and locks the page; `AudioPlayer` is hidden via `App.vue` and the sidebar is
+  replaced by a locked notice in `default.vue`.
+- `src/services/tasmee/audioCapture.js` + `public/tasmee/worklet.js` — mic capture. Tries a
+  16 kHz `AudioContext` + AudioWorklet (2048-sample chunks) first; Firefox rejects a
+  MediaStreamSource whose stream rate differs, so it falls back to the device-rate context
+  with `StreamResampler` (streaming linear interpolation in `resampler.js`, exact at block
+  boundaries) to 16 kHz; ScriptProcessorNode fallback if AudioWorklet is unavailable. Cleans
+  up tracks/contexts on failure and maps errors to Arabic messages.
+- `src/services/tasmee/tasmeeWorker.js` — dedicated worker bundled by Vite (`?worker`), imports
+  `onnxruntime-web/wasm` (no bundled JSEP). Serialized job queue with `sid`. Loads
+  `/models/quran_phoneme_zipformer.onnx` (~72.7 MB) and `/models/ort/ort-wasm-simd-threaded.{mjs,wasm}`
+  (~11 MB) itself, checking Cache API `tasmee-model` first then network + `cache.put`, and
+  hands ORT blob URLs for both runtime files (direct `wasmBinary` stalled Firefox). Streams
+  16 kHz Float32 → `StreamingFbank` (80-dim Kaldi fbank, verified against Python) → chunked
+  Zipformer chunks (61 frames, shift 48, cache tensors from `modelIo.json`) → greedy CTC
+  tokens (blank 250).
+- `src/services/tasmee/aligner.js` + `skeleton.js` + `tokenTable.js` — builds the page's
+  flattened consonant-skeleton reference from `tasmee` tokens, converts observed token ids to
+  consonants, and runs a semi-global DP alignment (reference suffix may remain unattempted;
+  observed stream fully explained; match +26 / substitution −4 / deletion −4 / insertion −5
+  ×10). Each reference consonant maps to a word → per-word verdict: pending until consumed,
+  `ok` if all consonants matched, `err` if substituted/deleted, `mutashabih` when the word is
+  flagged (with matched/miss for styling). Word-initial hamzat wasl `ء` on words starting with
+  `ٱ` is treated as optional (pronounced in isolation, elided in connected recitation).
+  Stopping early (`final: true`) turns a partially-heard word into `err`/`mutashabih` (or
+  `mutashabih`) and leaves untouched words `pending`.
+- `src/components/TasmeeDock.vue` — always-accessible bottom dock: phase badge/progress
+  (model download %, compiling, preparing mic, listening, final analysis, review), live/review
+  stats chips, primary action (بدء التسميع / إيقاف والمراجعة / إعادة المحاولة / إلغاء), info
+  popover (local/privacy note, model credit `quran-phoneme-zipformer` / Quran-Lab / author
+  Muno459, license and no-profit statement, teacher disclaimer), exit button.
+- `src/components/MushafPage.vue` — masks mapped words (`tasmee-masked`), reveals verified
+  words progressively: `tasmee-ok`, `tasmee-err`, `tasmee-mutashabih`,
+  `tasmee-mutashabih tasmee-mut-miss`; at review untouched pending words show
+  `tasmee-review-pending` (muted) while live pending stays masked. `glyphWordMap` maps each
+  displayed glyph span to its reference word(s); `gmap` glyphs aggregate verdicts with
+  precedence `err > mutashabih > ok > pending`. Word clicks/hover are gated off.
+- `src/components/MushafSlider.vue` — Swiper touch/keyboard disabled and page locked while
+  tasmee is active (navigation would misalign against the session reference).
+- **Verdict semantics + disclaimer:** approximate learning aid, not a grade. Green = matched,
+  red = needs review, amber = mutashabih position (still check with a teacher). UI explicitly
+  warns results can be wrong and do not replace a teacher; app is free with no ads/paywall.
+
+**Offline behavior:** model/ORT are not part of the 47-bundle IndexedDB prep pack; the first
+tasmee session downloads ~83 MB and stores it in Cache Storage `tasmee-model` (both the
+worker's explicit Cache API and Workbox `CacheFirst` route). Subsequent sessions, including
+fully offline reloads with the server down, initialize the worker from cache. App shell,
+page JSON (with `tasmee`), and `/tasmee/worklet.js` are precached.
+
+**Known limits:** whisper/quiet audio, recitation style, and connected-joint rules (e.g.
+hamzat wasl, madd length, occasional consonant confusions) can produce false errors; the
+aligner treats any substituted/deleted consonant as an error rather than a soft warning.
+Verified E2E: page 1 masks 29 mapped words (7 ayah-number glyphs stay unmasked); synthetic
+real-audio recitation resolved all words (mutashabih flagged word gets amber styling);
+page 27 renders 130 words with 125 mapped and 14 glyph spans for merged-glyph `2:181`; offline
+reload after killing the preview server reaches `listening` with cached model; zero external
+resource requests.
 
 ---
 
@@ -288,18 +412,23 @@ the service worker.
 
 - **Precache** (`globPatterns`): `js, css, html, ico, png, svg, ttf, json` plus the two small
   header fonts (`sura_names.woff2`, `UthmanicHafs1Ver18.woff2`). This includes **all 604 page
-  JSON files + manifest** → build reports **615 entries / ~1.77 MB**. The 604 page fonts are
-  deliberately excluded (`globIgnores` also drops two unused KFGQPC `.ttf` files), and so are the
-  generated `.bin` bundles (they are fetched once by the prep screen, then stored in IndexedDB).
+  JSON files (schema v2, ~3.44 MB) + manifest + `/tasmee/worklet.js`** → build reports
+  **617 entries / ~4.2 MB**. The 604 page fonts are deliberately excluded (`globIgnores` also
+  drops two unused KFGQPC `.ttf` files and `models/**`), and so are the generated `.bin`
+  bundles (they are fetched once by the prep screen, then stored in IndexedDB).
 - **Runtime caching:**
   - `/fonts/p*.woff2` → `CacheFirst`, 604 entries, 1 year → fallback when the user skips the
     offline pack: each page font is fetched **once**, on first view of that page, and then works
     offline.
+  - `/models/*.{onnx,wasm,mjs}` → `CacheFirst` cache `tasmee-model` (12 entries, 1 year) →
+    first tasmee use downloads the ~83 MB phoneme model + local ORT runtime; the worker also
+    fetches/puts those files through the same Cache API so offline works even before the SW
+    controls the page.
   - `api.alquran.cloud/v1/*` → `CacheFirst`, 500 entries, 30 days.
   - `cdn.islamic.network/quran/audio/*` → `CacheFirst`, 100 entries, 7 days.
-- **IndexedDB pack (`quran-mushaf-pack`):** stores `pages` (parsed page JSON, keyed by page),
-  `fonts` (`ArrayBuffer` woff2 bytes, keyed by page), and `meta` (`version`). `getFont` accepts
-  cross-realm `ArrayBuffer`s (Firefox IDB values fail `instanceof ArrayBuffer`).
+- **IndexedDB pack (`quran-mushaf-pack`):** stores `pages` (parsed schema v2 page JSON, keyed by
+  page), `fonts` (`ArrayBuffer` woff2 bytes, keyed by page), and `meta` (`version = 2`).
+  `getFont` accepts cross-realm `ArrayBuffer`s (Firefox IDB values fail `instanceof ArrayBuffer`).
 - **Offline:**
   - After the prep screen completes: app shell + all 604 page JSONs + fonts are on the device;
     any page (even never opened) renders fully offline with zero network requests. **Verified in
@@ -323,12 +452,17 @@ the service worker.
 | Swiper over CSS scroll | Smooth RTL page flipping | 604 slide nodes; virtual module unused |
 | Hand-maintained datasets | Full control, no runtime parse | Drift risk vs. `quran-json` package |
 | Global overlays in `App.vue` | Persist across swipes | Modals/player independent of route |
+| Local ONNX phoneme model + skeleton alignment | Private, offline, word-level verdicts, no cloud API | ~83 MB first-use download; approximate verdicts can mark valid recitation wrong |
+| Cache model/ORT in worker via Cache API + SW | Works offline even when SW misses worker fetch | Duplicates Workbox route logic in `tasmeeWorker.js` |
 
 ---
 
 ## 10. What is NOT here
 
 - No backend, auth, database, or analytics.
-- No tests, linting, or type-checking.
+- No linting or type-checking; only Node self-checks for the tasmee pure pipeline
+  (`npm run test:tasmee`), no full-app test runner.
 - No i18n framework (Arabic strings are hard-coded; UI is RTL).
 - No state hydration beyond localStorage.
+- Tasmee is an approximate learning aid, not an authoritative grading engine; no diacritic/
+  madd/tajweed grading or teacher review workflow yet.
