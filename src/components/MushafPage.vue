@@ -122,37 +122,35 @@
                   ]"
                   @mouseover="wordhovered"
                   @mouseleave="wordunhovered"
-                  @click="quranStore.setSelectedAyahKey(run[0])"
+                  @click.stop="quranStore.setSelectedAyahKey(run[0])"
                 >
                   {{ text }}
                 </span>
               </template>
             </template>
 
-            <!-- Hizb/Rub Marker -->
-            <div
-              class="absolute lg:flex flex-col items-center justify-center w-10 h-10 -right-14 top-1/2 -translate-y-1/2"
-              :class="{ '-left-14 right-auto': pageNumber % 2 == 0 }"
-              v-if="hizbLine === index + 1"
-            >
-              <div
-                class="thuluth text-[7px] font-bold text-emerald-700 dark:text-emerald-400 whitespace-nowrap"
-              >
-                {{ hizbLabel }}
-              </div>
-              <div class="text-base font-bold thuluth text-emerald-800 dark:text-emerald-200">
-                {{ hizbNumber }}
-              </div>
-            </div>
           </div>
         </div>
       </div>
 
-      <!-- Page Footer -->
-      <div class="mt-2 md:mt-4 flex justify-center items-center">
+      <!-- Page Footer: page number (right) and hizb marker (left) -->
+      <div class="mt-2 md:mt-4 w-full max-w-[410px] mx-auto flex justify-between items-center">
         <div class="relative flex items-center justify-center">
           <span class="text-sm font-bold text-gray-800 dark:text-gray-200 z-10">
             {{ pageNumber.toLocaleString('ar-Eg') }}
+          </span>
+        </div>
+        <div
+          v-if="hizbLine"
+          class="flex flex-col items-center justify-center leading-none"
+        >
+          <span
+            class="thuluth text-[7px] font-bold text-emerald-700 dark:text-emerald-400 whitespace-nowrap"
+          >
+            {{ hizbLabel }}
+          </span>
+          <span class="text-base font-bold thuluth text-emerald-800 dark:text-emerald-200">
+            {{ hizbNumber }}
           </span>
         </div>
       </div>
