@@ -792,6 +792,12 @@ const hizpdata = {
     hizbstartpos: 19,
     chapter_number: 22,
   },
+  336: {
+    hizbNumber: 34,
+    rub_el_hizb_number: 135,
+    hizbstartpos: 14,
+    chapter_number: 22,
+  },
   339: {
     hizbNumber: 34,
     rub_el_hizb_number: 136,
