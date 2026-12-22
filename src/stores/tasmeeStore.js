@@ -5,8 +5,10 @@
  * the local ONNX model (first time only, in a dedicated worker), opens the
  * microphone and streams 16 kHz audio -> worker emits CTC tokens -> tokens are
  * aligned live to the page reference -> verified words are revealed with
- * ok / err / mutashabih verdicts -> stop flushes the audio and enters a final
- * review state.
+ * ok / err verdicts. Once the current page is completed, the next page's
+ * opening consonants are detected in the same stream and the page turns
+ * automatically while the session continues -> stop flushes the audio and
+ * enters a final review state.
  *
  * Everything runs locally: the mic audio only goes to the in-page worker and
  * inference uses local WASM/model files. The result is an approximate learning
@@ -20,6 +22,7 @@ import {
   sliceReference,
   referenceVerseStarts,
   alignObserved,
+  detectNextPage,
   tokensToSkeletonChars,
 } from '@/services/tasmee/aligner'
 import { startAudioCapture, stopAudioCapture, describeCaptureError } from '@/services/tasmee/audioCapture'
@@ -35,16 +38,15 @@ function absoluteUrl(path) {
   return new URL(`${base}${path}`, window.location.origin).href
 }
 
-function pendingResult(word) {
-  return { state: 'pending', matched: false, partial: false, consumed: false, mut: !!word.mut }
+function pendingResult() {
+  return { state: 'pending', matched: false, partial: false, consumed: false }
 }
 
 function computeStats(results) {
-  const stats = { ok: 0, err: 0, mutashabih: 0, pending: 0, total: results.length }
+  const stats = { ok: 0, err: 0, pending: 0, total: results.length }
   for (const result of results) {
     if (result.state === 'ok') stats.ok++
     else if (result.state === 'err') stats.err++
-    else if (result.state === 'mutashabih') stats.mutashabih++
     else stats.pending++
   }
   return stats
@@ -53,6 +55,8 @@ function computeStats(results) {
 // Session-scoped mutable state (kept out of the reactive store).
 let currentRef = null
 let fullRef = null
+let nextRef = null
+let nextRefPage = null
 let observedChars = ''
 let sessionSid = 0
 let worker = null
@@ -123,8 +127,7 @@ function handleWorkerMessage(message) {
       const ids = message.tokens
       if (!Array.isArray(ids) || !ids.length) break
       observedChars += tokensToSkeletonChars(ids)
-      const aligned = alignObserved(currentRef, observedChars, { final: false })
-      applyAlignment(store, aligned)
+      alignLive(store)
       break
     }
 
@@ -134,10 +137,7 @@ function handleWorkerMessage(message) {
         break
       }
       stopAudioCapture()
-      const aligned = alignObserved(currentRef, observedChars, { final: true })
-      applyAlignment(store, aligned)
-      store.phase = 'review'
-      store.error = null
+      finishSession(store, message.sid)
       break
     }
 
@@ -156,19 +156,149 @@ function handleWorkerMessage(message) {
   }
 }
 
-function applyAlignment(store, aligned) {
-  store.results = aligned.words.map((word) => ({
+function applyActiveAlignment(store, aligned, ref) {
+  const wordCount = ref.words.length
+  store.results = aligned.words.slice(0, wordCount).map((word) => ({
     state: word.state,
     matched: word.matched,
     partial: word.partial,
     consumed: word.consumed,
-    mut: word.mut,
   }))
   store.stats = computeStats(store.results)
   store.observedChars = aligned.observedChars
-  store.frontier = aligned.frontier
+  store.frontier = Math.min(aligned.frontier, ref.refCodes.length)
 }
 
+function clampObservedIndex(index) {
+  if (index === null || index === undefined) return null
+  const n = Math.max(0, Math.min(observedChars.length, Math.floor(Number(index)) || 0))
+  return Number.isFinite(n) ? n : null
+}
+
+/**
+ * Try to detect that the recitation has moved into the next page. The
+ * detector aligns the whole current page plus the next page's opening probe
+ * against the observed stream, so repeated phrases inside the current page
+ * cannot trigger it early.
+ */
+function detectAdvance(store) {
+  if (!currentRef || !nextRef || nextRefPage !== store.page + 1) return null
+  const detected = detectNextPage(nextRef, observedChars, {
+    previousRef: currentRef,
+    windowChars: 1400,
+  })
+  if (!detected.detected) return null
+  const start = clampObservedIndex(detected.nextStart)
+  if (start === null) return null
+  return { ref: nextRef, page: nextRefPage, start }
+}
+
+/**
+ * Align the live token stream to the active page. Once the next page's
+ * opening probe is heard after the current page, switch to that page and
+ * keep aligning there in the same session.
+ */
+function alignLive(store) {
+  if (!currentRef) return
+  if (observedChars.length >= currentRef.refCodes.length - 32) {
+    const advance = detectAdvance(store)
+    if (advance) {
+      advanceToNextPage(
+        store,
+        advance.ref,
+        advance.page,
+        observedChars.slice(advance.start),
+        false,
+      )
+      return
+    }
+  }
+  const aligned = alignObserved(currentRef, observedChars, { final: false })
+  applyActiveAlignment(store, aligned, currentRef)
+}
+
+/**
+ * Switch the active tasmee page without ending the session. `tail` contains
+ * the observed consonants from the new page onward; earlier pages are already
+ * reflected in the page turn.
+ */
+function advanceToNextPage(store, ref, page, tail, final) {
+  currentRef = ref
+  observedChars = tail
+  nextRef = null
+  nextRefPage = null
+  store.page = page
+  store.activeWordOffset = 0
+  store.refChars = currentRef.refCodes.length
+
+  const aligned = alignObserved(currentRef, observedChars, { final })
+  applyActiveAlignment(store, aligned, currentRef)
+
+  const quran = useQuranStore()
+  if (quran.currentPage !== page) {
+    quran.setCurrentPage(page)
+    quran.goToPage(page)
+  }
+
+  if (!final && page < 604) {
+    prepareNextRef(store, page)
+  }
+}
+
+async function prepareNextRef(store, page, { trigger = true } = {}) {
+  if (!store.enabled || !currentRef || page >= 604) {
+    nextRef = null
+    nextRefPage = null
+    return null
+  }
+  const targetPage = page + 1
+  if (nextRef && nextRefPage === targetPage) return nextRef
+
+  const requestSid = sessionSid
+  nextRef = null
+  nextRefPage = null
+  try {
+    const data = await localPageService.loadPage(targetPage)
+    if (requestSid !== sessionSid || !store.enabled || store.page !== page) return null
+    if (!data?.tasmee) return null
+    const built = buildPageReference(data)
+    if (!built.words.length) return null
+    nextRef = built
+    nextRefPage = targetPage
+    if (trigger && ['starting', 'listening', 'finishing'].includes(store.phase)) {
+      alignLive(store)
+    }
+    return built
+  } catch {
+    return null
+  }
+}
+
+async function finishSession(store, sid) {
+  if (sid !== sessionSid || !store.enabled || !currentRef) return
+  if (!nextRef && store.page < 604) {
+    await prepareNextRef(store, store.page, { trigger: false })
+  }
+  if (sid !== sessionSid || !store.enabled || !currentRef) return
+
+  const advance = detectAdvance(store)
+  if (advance) {
+    advanceToNextPage(
+      store,
+      advance.ref,
+      advance.page,
+      observedChars.slice(advance.start),
+      true,
+    )
+  } else {
+    const aligned = alignObserved(currentRef, observedChars, { final: true })
+    applyActiveAlignment(store, aligned, currentRef)
+  }
+
+  if (sid !== sessionSid || !store.enabled) return
+  store.phase = 'review'
+  store.error = null
+}
 async function beginCapture(store, sid) {
   if (sid !== sessionSid || !store.enabled) return
   store.phase = 'starting'
@@ -210,11 +340,13 @@ export const useTasmeeStore = defineStore('tasmee', {
     modelProgress: { loaded: 0, total: 0 },
     error: null,
     results: [],
-    stats: { ok: 0, err: 0, mutashabih: 0, pending: 0, total: 0 },
+    stats: { ok: 0, err: 0, pending: 0, total: 0 },
     observedChars: 0,
     frontier: 0,
     refChars: 0,
     // Start point chosen before the session starts (locked once it starts).
+    startPage: null,
+    activeWordOffset: 0,
     startWordIndex: 0,
     startVerseKey: null,
     startWordText: '',
@@ -248,8 +380,8 @@ export const useTasmeeStore = defineStore('tasmee', {
         if (!pageData?.tasmee) {
           throw new Error('بيانات التسميع غير متوفرة لهذه الصفحة.')
         }
-        const nextRef = buildPageReference(pageData)
-        if (!nextRef.words.length) {
+        const builtRef = buildPageReference(pageData)
+        if (!builtRef.words.length) {
           throw new Error('لا توجد كلمات قابلة للتسميع في هذه الصفحة.')
         }
 
@@ -259,20 +391,24 @@ export const useTasmeeStore = defineStore('tasmee', {
         stopAudioCapture()
 
         sessionSid++
-        fullRef = nextRef
-        currentRef = nextRef
+        fullRef = builtRef
+        currentRef = builtRef
+        nextRef = null
+        nextRefPage = null
         observedChars = ''
         this.page = page
-        this.refChars = nextRef.refCodes.length
+        this.startPage = page
+        this.activeWordOffset = 0
+        this.refChars = builtRef.refCodes.length
         this.frontier = 0
         this.observedChars = 0
         this.error = null
-        this.results = nextRef.words.map(pendingResult)
+        this.results = builtRef.words.map(pendingResult)
         this.stats = computeStats(this.results)
         this.startWordIndex = 0
-        this.startVerseKey = nextRef.words[0].verseKey
-        this.startWordText = nextRef.words[0].text
-        this.verseStarts = referenceVerseStarts(nextRef)
+        this.startVerseKey = builtRef.words[0].verseKey
+        this.startWordText = builtRef.words[0].text
+        this.verseStarts = referenceVerseStarts(builtRef)
         this.startLocked = false
         this.pickingStart = false
         this.phase = 'idle'
@@ -287,13 +423,17 @@ export const useTasmeeStore = defineStore('tasmee', {
         this.enabled = false
         currentRef = null
         fullRef = null
+        nextRef = null
+        nextRefPage = null
+        this.startPage = null
+        this.activeWordOffset = 0
       } finally {
         enabling = null
       }
     },
 
     async start() {
-      if (!this.enabled || !currentRef) return
+      if (!this.enabled || !fullRef) return
       if (this.isBusy) return
 
       const quran = useQuranStore()
@@ -305,13 +445,24 @@ export const useTasmeeStore = defineStore('tasmee', {
       observedChars = ''
       sessionSid++
       const sid = sessionSid
+      nextRef = null
+      nextRefPage = null
+
+      // Restarting always goes back to the locked starting page/word, even
+      // if the previous attempt auto-advanced through pages.
+      const startPage = this.startPage ?? this.page
+      const pageRef = sliceReference(fullRef, this.startWordIndex)
+      currentRef = pageRef
+      this.page = startPage
+      this.activeWordOffset = this.startWordIndex
       this.startLocked = true
       this.pickingStart = false
 
-      this.results = currentRef.words.map(pendingResult)
+      this.results = pageRef.words.map(pendingResult)
       this.stats = computeStats(this.results)
       this.observedChars = 0
       this.frontier = 0
+      this.refChars = pageRef.refCodes.length
       this.error = null
       if (this.modelStatus !== 'ready') {
         this.modelProgress = { loaded: 0, total: 0 }
@@ -320,6 +471,11 @@ export const useTasmeeStore = defineStore('tasmee', {
       // The worker replies `ready` as soon as the model is available (or
       // already loaded), then capture starts from beginCapture().
       this.phase = this.modelStatus === 'ready' ? 'starting' : 'loading-model'
+      if (quran.currentPage !== startPage) {
+        quran.setCurrentPage(startPage)
+        quran.goToPage(startPage)
+      }
+      prepareNextRef(this, startPage)
 
       const w = ensureWorker(this)
       w.postMessage({
@@ -353,8 +509,11 @@ export const useTasmeeStore = defineStore('tasmee', {
       if (!Number.isFinite(wordIndex) || wordIndex < 0 || wordIndex >= fullRef.words.length) return
       currentRef = sliceReference(fullRef, wordIndex)
       observedChars = ''
+      nextRef = null
+      nextRefPage = null
       const word = fullRef.words[wordIndex]
       this.startWordIndex = wordIndex
+      this.activeWordOffset = wordIndex
       this.startVerseKey = word.verseKey
       this.startWordText = word.text
       this.pickingStart = false
@@ -387,15 +546,19 @@ export const useTasmeeStore = defineStore('tasmee', {
       observedChars = ''
       currentRef = null
       fullRef = null
+      nextRef = null
+      nextRefPage = null
       this.enabled = false
       this.page = null
       this.phase = 'idle'
       this.error = null
       this.results = []
-      this.stats = { ok: 0, err: 0, mutashabih: 0, pending: 0, total: 0 }
+      this.stats = { ok: 0, err: 0, pending: 0, total: 0 }
       this.observedChars = 0
       this.frontier = 0
       this.refChars = 0
+      this.startPage = null
+      this.activeWordOffset = 0
       this.startWordIndex = 0
       this.startVerseKey = null
       this.startWordText = ''

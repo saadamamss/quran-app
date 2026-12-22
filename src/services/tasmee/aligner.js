@@ -6,7 +6,11 @@
  * page's reference tokens using a semi-global alignment (reference suffix may
  * remain unattempted, observed tokens must be explained). Each reference
  * consonant is mapped to its word, giving progressive word verdicts:
- *   ok / err / mutashabih
+ *   pending / ok / err
+ *
+ * References can be probed against the end of the observed stream so a
+ * continuous session can detect when the reciter starts the following page
+ * and switch to it.
  *
  * This is an approximate learning aid, not a graded hifz exam.
  */
@@ -22,6 +26,12 @@ const MATCH_STEP = 26
 const SUB_STEP = -4
 const DEL_STEP = -4
 const INS_STEP = -5
+const NEG_INF = -1e9
+
+// Consonant skeleton of "بِسْمِ ٱللَّهِ ٱلرَّحْمَـٰنِ ٱلرَّحِيمِ" as it appears in
+// the page 1 reference (1:1). Shown at the top of a surah-starting page but
+// intentionally not part of that page's tasmee reference.
+export const BASMALAH_SKELETON = 'بسملهرحمنرحم'
 
 export function decodeBase64Bytes(str) {
   if (typeof atob === 'function') {
@@ -49,6 +59,15 @@ export function pageVerseOrder(page) {
   return order
 }
 
+/** True when the page opens with a basmalah line before its first words. */
+function hasLeadingBasmalah(page) {
+  for (const line of page.lines || []) {
+    if (line.type === 'words') return false
+    if (line.type === 'basmalah') return true
+  }
+  return false
+}
+
 /**
  * Build the flattened reference for one page.
  * @param {object} page schemaVersion 2 page object with `tasmee`
@@ -59,13 +78,13 @@ export function buildPageReference(page) {
   const refCodes = []
   const wordCharStart = []
   const wordCharEnd = []
+  const hasBasmalah = hasLeadingBasmalah(page)
 
   for (const key of order) {
     const entry = page.tasmee?.[key]
     if (!entry) continue
     const tokenBytes = decodeBase64Bytes(entry.tokens)
     const bounds = entry.bounds
-    const mutSet = new Set(entry.mut || [])
     for (let wi = 0; wi < entry.words.length; wi++) {
       const wordIndex = words.length
       const text = entry.words[wi]
@@ -90,7 +109,6 @@ export function buildPageReference(page) {
         verseKey: key,
         verseWordIndex: wi,
         text,
-        mut: mutSet.has(wi),
       })
       wordCharStart.push(cs)
       wordCharEnd.push(ce)
@@ -102,6 +120,7 @@ export function buildPageReference(page) {
     refCodes: Uint16Array.from(refCodes),
     wordCharStart: Int32Array.from(wordCharStart),
     wordCharEnd: Int32Array.from(wordCharEnd),
+    hasBasmalah,
   }
 }
 
@@ -127,6 +146,8 @@ export function sliceReference(ref, startWord = 0) {
     refCodes: ref.refCodes.slice(charStart),
     wordCharStart,
     wordCharEnd,
+    // A slice starting later on the page no longer begins at the basmalah.
+    hasBasmalah: false,
   }
 }
 
@@ -160,7 +181,7 @@ export function tokensToSkeletonChars(tokenIds) {
  * @param {string} observed consonant chars emitted by the model so far
  * @param {{ final?: boolean }} [options]
  * @returns {{
- *   words: { state: 'pending'|'ok'|'err'|'mutashabih', matched: boolean,
+ *   words: { state: 'pending'|'ok'|'err', matched: boolean,
  *            partial: boolean, consumed: boolean }[],
  *   frontier: number, score: number, refChars: number, observedChars: number
  * }}
@@ -189,7 +210,6 @@ export function alignObserved(ref, observed, { final = false } = {}) {
     const oc = obsCodes[i - 1]
     let left = cur[0]
     const base = i * W
-    const prevBase = (i - 1) * W
     for (let j = 1; j <= M; j++) {
       // Delete a reference consonant (skip forward in the reference).
       let best = left + DEL_STEP
@@ -259,32 +279,23 @@ export function alignObserved(ref, observed, { final = false } = {}) {
     }
     const total = ce - cs
     const consumed = match + sub + del
-    const isMut = ref.words[wi].mut
     let state
     let matched = false
     let partial = false
-    if (total === 0) {
-      state = 'pending'
-    } else if (consumed === 0) {
+    if (total === 0 || consumed === 0) {
       state = 'pending'
     } else if (consumed < total) {
       partial = true
-      if (final) {
-        state = isMut ? 'mutashabih' : 'err'
-        matched = false
-      } else {
-        state = 'pending'
-      }
+      state = final ? 'err' : 'pending'
     } else {
       matched = sub === 0 && del === 0
-      state = isMut ? 'mutashabih' : matched ? 'ok' : 'err'
+      state = matched ? 'ok' : 'err'
     }
     wordResults[wi] = {
       state,
       matched,
       partial,
       consumed: consumed === total && total > 0,
-      mut: isMut,
     }
   }
 
@@ -297,4 +308,298 @@ export function alignObserved(ref, observed, { final = false } = {}) {
   }
 }
 
+// ------------------------------------------------------- next-page detector
+
+/**
+ * Align a probe anchored at its first consonant against the observed stream.
+ * Leading observed consonants are free to skip (so the probe can start
+ * anywhere in the recitation tail), trailing consonants after the probe are
+ * ignored, and reference deletions are only allowed after the first
+ * consonant. Returns the best-scoring endpoint with at least `minEnd`
+ * reference consonants covered.
+ */
+function alignAnchored(refText, observed, boundary = 0, minEnd = 1) {
+  const M = refText.length
+  const N = observed.length
+  const W = M + 1
+  const refCodes = new Uint16Array(M)
+  for (let j = 0; j < M; j++) refCodes[j] = refText.charCodeAt(j)
+  const obsCodes = new Uint16Array(N)
+  for (let i = 0; i < N; i++) obsCodes[i] = observed.charCodeAt(i)
+
+  const dir = new Int8Array((N + 1) * W)
+  let prev = new Int32Array(W).fill(NEG_INF)
+  let cur = new Int32Array(W)
+  prev[0] = 0
+
+  let bestI = 0
+  let bestJ = 0
+  let bestScore = NEG_INF
+  const floorEnd = Math.max(1, Math.min(M, minEnd))
+
+  for (let i = 1; i <= N; i++) {
+    // Not started yet: skipping observed noise is free.
+    cur[0] = 0
+    dir[i * W] = 1
+    const oc = obsCodes[i - 1]
+    const base = i * W
+    for (let j = 1; j <= M; j++) {
+      let best = NEG_INF
+      let d = 0
+      if (prev[j - 1] > NEG_INF / 2) {
+        const sc = prev[j - 1] + (oc === refCodes[j - 1] ? MATCH_STEP : SUB_STEP)
+        if (sc > best) {
+          best = sc
+          d = 0
+        }
+      }
+      if (prev[j] > NEG_INF / 2) {
+        const sc = prev[j] + INS_STEP
+        if (sc > best) {
+          best = sc
+          d = 1
+        }
+      }
+      // Never delete the first reference consonant before matching starts.
+      if (j >= 2 && cur[j - 1] > NEG_INF / 2) {
+        const sc = cur[j - 1] + DEL_STEP
+        if (sc > best) {
+          best = sc
+          d = 2
+        }
+      }
+      cur[j] = best
+      dir[base + j] = d
+      if (j >= floorEnd && best > bestScore) {
+        bestScore = best
+        bestI = i
+        bestJ = j
+      }
+    }
+    const tmp = prev
+    prev = cur
+    cur = tmp
+  }
+
+  const states = new Int8Array(M).fill(-1)
+  if (bestI === 0 || bestJ === 0 || bestScore <= NEG_INF / 2) {
+    return {
+      jEnd: 0,
+      score: 0,
+      states,
+      boundaryObserved: null,
+      startObs: null,
+    }
+  }
+
+  const jEnd = bestJ
+  let i = bestI
+  let j = jEnd
+  let boundaryObserved = boundary > 0 && jEnd === boundary ? i : null
+  while (j > 0 && i >= 0) {
+    const d = dir[i * W + j]
+    if (d === 0) {
+      states[j - 1] = obsCodes[i - 1] === refCodes[j - 1] ? 0 : 1
+      i--
+      j--
+    } else if (d === 2) {
+      states[j - 1] = 2
+      j--
+    } else {
+      i--
+    }
+    if (boundary > 0 && j === boundary && boundaryObserved === null) {
+      boundaryObserved = i
+    }
+  }
+  return { jEnd, score: bestScore, states, boundaryObserved, startObs: i }
+}
+
+function countMatches(states, start, end) {
+  let matched = 0
+  for (let c = start; c < end; c++) {
+    if (states[c] === 0) matched++
+  }
+  const total = Math.max(0, end - start)
+  return { matched, total, ratio: total ? matched / total : 0 }
+}
+
+/**
+ * Decide whether the observed stream has started the given page.
+ *
+ * With `previousRef`, the current page reference, the next page's optional
+ * basmalah, and the next page's opening `probeChars` consonants are aligned
+ * together against the observed stream. The alignment must reach the end of
+ * the probe with high match coverage; `nextStart` is the observed index where
+ * the next page's own words begin (after a recited basmalah if present). This
+ * is the normal live-session path and is immune to repeated phrases inside
+ * the current page because the current page reference must be crossed first.
+ *
+ * Without `previousRef`, only the probe is aligned against the tail of the
+ * observed stream, which is useful for isolated experiments/tests.
+ *
+ * @param {ReturnType<typeof buildPageReference>} ref next page reference
+ * @param {string} observed observed consonant stream
+ * @param {{
+ *   windowChars?: number,
+ *   probeChars?: number,
+ *   minRatio?: number,
+ *   minMatch?: number,
+ *   maxRefGap?: number,
+ *   previousRef?: ReturnType<typeof buildPageReference>|null,
+ * }} [options]
+ * @returns {{
+ *   detected: boolean,
+ *   score: number,
+ *   matched: number,
+ *   total: number,
+ *   ratio: number,
+ *   probeChars: number,
+ *   usedBasmalah: boolean,
+ *   basmalahMatched: number,
+ *   basmalahRatio: number,
+ *   frontier: number,
+ *   windowStart: number,
+ *   nextStart: number|null,
+ * }}
+ */
+export function detectNextPage(ref, observed, options = {}) {
+  const previousRef = options.previousRef || null
+  const windowChars = Math.max(
+    1,
+    Math.floor(options.windowChars ?? (previousRef ? 1200 : 800)),
+  )
+  const probeChars = Math.max(1, Math.floor(options.probeChars ?? 64))
+  const minRatio = options.minRatio ?? 0.72
+  const minMatch = Math.max(1, Math.floor(options.minMatch ?? 46))
+  const maxRefGap = Math.max(0, Math.floor(options.maxRefGap ?? 6))
+
+  const empty = {
+    detected: false,
+    score: 0,
+    matched: 0,
+    total: 0,
+    ratio: 0,
+    probeChars: 0,
+    usedBasmalah: false,
+    basmalahMatched: 0,
+    basmalahRatio: 0,
+    frontier: 0,
+    windowStart: Math.max(0, observed.length - windowChars),
+    nextStart: null,
+  }
+  if (!ref || !ref.refCodes || !ref.refCodes.length || !observed.length) return empty
+
+  const windowStart = Math.max(0, observed.length - windowChars)
+  const window = observed.slice(windowStart)
+  const pageLen = Math.min(probeChars, ref.refCodes.length)
+  let pageText = ''
+  for (let i = 0; i < pageLen; i++) pageText += String.fromCharCode(ref.refCodes[i])
+  const basmText = ref.hasBasmalah ? BASMALAH_SKELETON : ''
+  const maxGap = Math.min(maxRefGap, Math.floor(pageLen * 0.1))
+  const refTol = maxGap
+
+  if (previousRef && previousRef.refCodes && previousRef.refCodes.length) {
+    const previousLen = previousRef.refCodes.length
+    let previousText = ''
+    for (let i = 0; i < previousLen; i++) {
+      previousText += String.fromCharCode(previousRef.refCodes[i])
+    }
+    const combinedText = previousText + basmText + pageText
+    const boundary = previousLen + basmText.length
+    const totalLen = combinedText.length
+    const result = alignAnchored(combinedText, window, boundary, totalLen - refTol)
+    const frontierOk = result.jEnd > 0 && result.jEnd >= totalLen - refTol
+    const consumedEnd = Math.min(totalLen, result.jEnd)
+    const stats =
+      frontierOk && consumedEnd > boundary
+        ? countMatches(result.states, boundary, consumedEnd)
+        : { matched: 0, total: pageLen, ratio: 0 }
+    const basmStats =
+      basmText && result.jEnd > previousLen
+        ? countMatches(result.states, previousLen, Math.min(boundary, result.jEnd))
+        : { matched: 0, total: basmText.length, ratio: 0 }
+    let detected =
+      frontierOk &&
+      stats.matched >= minMatch &&
+      stats.ratio >= minRatio &&
+      result.boundaryObserved !== null
+    let nextStart = null
+    if (detected) {
+      if (result.boundaryObserved >= 0 && result.boundaryObserved <= window.length) {
+        nextStart = windowStart + result.boundaryObserved
+      } else {
+        detected = false
+      }
+    }
+    return {
+      detected,
+      score: result.score,
+      matched: stats.matched,
+      total: stats.total,
+      ratio: stats.ratio,
+      probeChars: pageLen,
+      usedBasmalah: !!basmText && basmStats.matched > 0,
+      basmalahMatched: basmStats.matched,
+      basmalahRatio: basmStats.ratio,
+      frontier: result.jEnd,
+      windowStart,
+      nextStart,
+    }
+  }
+
+  // Probe-only fallback (no previous-page context).
+  let usedBasmalah = false
+  let result
+  let basmalahMatched = 0
+  let basmalahRatio = 0
+  if (basmText) {
+    const probeText = basmText + pageText
+    const withBasm = alignAnchored(probeText, window, basmText.length, probeText.length - refTol)
+    const basmEnd = Math.min(basmText.length, withBasm.jEnd)
+    const bm = countMatches(withBasm.states, 0, basmEnd)
+    basmalahMatched = bm.matched
+    basmalahRatio = bm.ratio
+    if (withBasm.jEnd > 0 && bm.matched >= 4 && bm.ratio >= 0.4) {
+      usedBasmalah = true
+      result = withBasm
+    } else {
+      result = alignAnchored(pageText, window, 0, pageLen - refTol)
+    }
+  } else {
+    result = alignAnchored(pageText, window, 0, pageLen - refTol)
+  }
+  const offset = usedBasmalah ? basmText.length : 0
+  const end = offset + pageLen
+  const frontierOk = result.jEnd > 0 && result.jEnd >= end - refTol
+  const consumedEnd = Math.min(end, result.jEnd)
+  const stats =
+    frontierOk && consumedEnd > offset
+      ? countMatches(result.states, offset, consumedEnd)
+      : { matched: 0, total: end - offset, ratio: 0 }
+  let detected = frontierOk && stats.matched >= minMatch && stats.ratio >= minRatio
+  let nextStart = null
+  if (detected) {
+    const localStart = usedBasmalah ? result.boundaryObserved : result.startObs
+    if (Number.isInteger(localStart) && localStart >= 0 && localStart <= window.length) {
+      nextStart = windowStart + localStart
+    } else {
+      detected = false
+    }
+  }
+  return {
+    detected: detected && nextStart !== null,
+    score: result.score,
+    matched: stats.matched,
+    total: stats.total,
+    ratio: stats.ratio,
+    probeChars: pageLen,
+    usedBasmalah,
+    basmalahMatched,
+    basmalahRatio,
+    frontier: result.jEnd,
+    windowStart,
+    nextStart,
+  }
+}
 export { TOKENS }

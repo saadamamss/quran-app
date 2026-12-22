@@ -202,7 +202,6 @@ Generation rules and schema: [PAGE_DATA_PIPELINE.md](./PAGE_DATA_PIPELINE.md).
       "words": ["تِلْكَ", "ٱلرُّسُلُ", "..."],
       "tokens": "<base64 uint8 reference phoneme token ids>",
       "bounds": [0, 4, 9, "..."],
-      "mut": [2],
       "gmap": [1, 1, 2, "..."] // only on 2:181, 8:6, 13:37, 37:130
     }
   }
@@ -211,7 +210,8 @@ Generation rules and schema: [PAGE_DATA_PIPELINE.md](./PAGE_DATA_PIPELINE.md).
 
 `runs` are `[verseKey, [glyphText, …]]`; `glyphText` is the page-font text from the source
 API's `word.text`. `tasmee` is additive per-verse recitation-reference data (normal Arabic
-words, token stream, per-word bounds, mutashabihat flags, optional merged-glyph map). Full
+words, token stream, per-word bounds, optional merged-glyph map). Some existing page files also
+contain a legacy `mut` field and manifest mut counts; the runtime does not read them. Full
 schema notes: [PAGE_DATA_PIPELINE.md](./PAGE_DATA_PIPELINE.md).
 
 ### 3.4 Tasmee (recitation verification / تسميع)
@@ -241,12 +241,17 @@ sequenceDiagram
     W->>W: streaming fbank (80-dim) -> chunked Zipformer (61/48) -> greedy CTC
     W-->>TS: tokens {sid, ids}
     TS->>AL: alignObserved(ref, observedChars, final:false)
-    AL-->>TS: per-word pending/ok/err/mutashabih
+    AL-->>TS: per-word pending/ok/err
+    Note over TS,AL: once the current page is nearly complete,<br/>detectNextPage(nextRef, observed, {previousRef})<br/>checks the next page's opening probe
     TS-->>MP: progressive reveal + verdict classes
+    opt next page's opening ayah heard
+        TS->>TS: switch activeRef/current page, slice observed tail at nextStart,<br/>load nextRef, keep the same session (worker + mic)
+        TS->>MP: render next page and continue revealing there
+    end
     U->>D: إيقاف والمراجعة (stop)
     TS->>W: end {sid}
     W-->>TS: done {sid}
-    TS->>AL: alignObserved(..., final:true)
+    TS->>AL: alignObserved(..., final:true) (or advance once more if next page was heard)
     TS->>MP: review state (unheard words muted)
 ```
 
@@ -255,13 +260,19 @@ sequenceDiagram
 - `src/stores/tasmeeStore.js` — session state (`enabled`, `page`, `phase`: `idle` →
   `loading-model` → `compiling` → `starting` → `listening` → `finishing` → `review` /
   `error`), worker orchestration, session ids (`sid`) to drop stale worker replies, results/
-  stats, `enable/disable/toggle/start/stop/restart`. Enabling stops audio playback, clears
-  selected ayah, and locks the page; `AudioPlayer` is hidden via `App.vue` and the sidebar is
-  replaced by a locked notice in `default.vue`. Before a session starts, the reciter can pick
-  any verse from the dock or tap any word via **تحديد كلمة** to set the starting word; words
-  before the start stay visible and the reference is sliced at that word (`sliceReference`).
-  The start is locked as soon as **بدء التسميع** is pressed: the selector/button disable,
-  `restart()` keeps the same start, and only exiting/re-entering tasmee resets it.
+  stats, auto page advance, `enable/disable/toggle/start/stop/restart`. Enabling stops audio
+  playback, clears selected ayah, and locks the page; `AudioPlayer` is hidden via `App.vue` and
+  the sidebar is replaced by a locked notice in `default.vue`. Before a session starts, the
+  reciter can pick any verse from the dock or tap any word via **تحديد كلمة** to set the
+  starting word; words before the start stay visible and the reference is sliced at that word
+  (`sliceReference`). The start is locked as soon as **بدء التسميع** is pressed: the
+  selector/button disable, `restart()` keeps the same start, and only exiting/re-entering
+  tasmee resets it. While listening, `nextRef` is preloaded for page `page + 1`; token batches
+  (and the final flush) call `detectNextPage(nextRef, observedChars, { previousRef: currentRef })`.
+  When it detects the next page's opening consonants, `advanceToNextPage()` switches
+  `currentRef`/`page`, resets `activeWordOffset`, slices the observed stream at the detector's
+  `nextStart`, updates the reader page (`quranStore.setCurrentPage` + `goToPage`), preloads the
+  following page, and keeps the worker/microphone session running.
 - `src/services/tasmee/audioCapture.js` + `public/tasmee/worklet.js` — mic capture. Tries a
   16 kHz `AudioContext` + AudioWorklet (2048-sample chunks) first; Firefox rejects a
   MediaStreamSource whose stream rate differs, so it falls back to the device-rate context
@@ -277,17 +288,25 @@ sequenceDiagram
   Zipformer chunks (61 frames, shift 48, cache tensors from `modelIo.json`) → greedy CTC
   tokens (blank 250).
 - `src/services/tasmee/aligner.js` + `skeleton.js` + `tokenTable.js` — builds the page's
-  flattened consonant-skeleton reference from `tasmee` tokens, lists verse starts
-  (`referenceVerseStarts`), optionally slices the reference at a chosen start word
-  (`sliceReference`) so recitation can begin at a later surah/verse on a multi-surah page,
-  converts observed token ids to consonants, and runs a semi-global DP alignment (reference suffix may remain unattempted;
-  observed stream fully explained; match +26 / substitution −4 / deletion −4 / insertion −5
-  ×10). Each reference consonant maps to a word → per-word verdict: pending until consumed,
-  `ok` if all consonants matched, `err` if substituted/deleted, `mutashabih` when the word is
-  flagged (with matched/miss for styling). Word-initial hamzat wasl `ء` on words starting with
+  flattened consonant-skeleton reference from `tasmee` tokens (also flags a displayed leading
+  basmalah via `hasBasmalah`), lists verse starts (`referenceVerseStarts`), optionally slices
+  the reference at a chosen start word (`sliceReference`) so recitation can begin at a later
+  surah/verse on a multi-surah page, converts observed token ids to consonants, and runs a
+  semi-global DP alignment (reference suffix may remain unattempted; observed stream fully
+  explained; match +26 / substitution −4 / deletion −4 / insertion −5 ×10). Each reference
+  consonant maps to a word → per-word verdict: pending until consumed, `ok` if all consonants
+  matched, `err` if substituted/deleted. Word-initial hamzat wasl `ء` on words starting with
   `ٱ` is treated as optional (pronounced in isolation, elided in connected recitation).
-  Stopping early (`final: true`) turns a partially-heard word into `err`/`mutashabih` (or
-  `mutashabih`) and leaves untouched words `pending`.
+  Stopping early (`final: true`) turns a partially-heard word into `err` and leaves untouched
+  words `pending`. `detectNextPage(ref, observed, { previousRef })` aligns the current page
+  reference + the next page's optional basmalah + its opening probe (64 consonants) against the
+  observed stream with free leading/trailing observed skip; detection requires crossing the
+  current page reference and matching the probe (defaults: ratio ≥ 0.72, ≥ 46 matched
+  consonants, up to 6 trailing reference consonants), which rejects repeated phrases inside the
+  current page. It returns `nextStart` (observed index of the next page's first word, after any
+  recited basmalah) so the store can slice the observed tail. Without `previousRef` it aligns
+  the probe alone (handy for tests), accepting an optional recited basmalah when its match
+  coverage passes the basmalah branch.
 - `src/components/TasmeeDock.vue` — always-accessible bottom dock: phase badge/progress
   (model download %, compiling, preparing mic, listening, final analysis, review), a start
   row (**ابدأ من** verse select + **تحديد كلمة** word picker, disabled and shown as **البداية
@@ -296,20 +315,19 @@ sequenceDiagram
   `quran-phoneme-zipformer` / Quran-Lab / author Muno459, license and no-profit statement,
   teacher disclaimer), exit button.
 - `src/components/MushafPage.vue` — masks mapped words (`tasmee-masked`), reveals verified
-  words progressively: `tasmee-ok`, `tasmee-err`, `tasmee-mutashabih`,
-  `tasmee-mutashabih tasmee-mut-miss`; at review untouched pending words show
+  words progressively: `tasmee-ok`, `tasmee-err`; at review untouched pending words show
   `tasmee-review-pending` (muted) while live pending stays masked. Words before the chosen
-  start are not masked (`wordVerdict` ignores pre-start indices and offsets results by
-  `startWordIndex`), and the start word gets `tasmee-start-word`; while picking, all words
-  show `tasmee-start-candidate` and clicking one sets the start. `glyphWordMap` maps each
-  displayed glyph span to its reference word(s); `gmap` glyphs aggregate verdicts with
-  precedence `err > mutashabih > ok > pending`. Word clicks/hover are gated off outside the
-  pre-start picker.
+  start are not masked (`wordVerdict` ignores indices before `activeWordOffset` and offsets
+  results by it; `activeWordOffset` resets to 0 when the page auto-advances), and the start
+  word on `startPage` gets `tasmee-start-word`; while picking, all words show
+  `tasmee-start-candidate` and clicking one sets the start. `glyphWordMap` maps each displayed
+  glyph span to its reference word(s); `gmap` glyphs aggregate verdicts with precedence
+  `err > ok > pending`. Word clicks/hover are gated off outside the pre-start picker.
 - `src/components/MushafSlider.vue` — Swiper touch/keyboard disabled and page locked while
   tasmee is active (navigation would misalign against the session reference).
 - **Verdict semantics + disclaimer:** approximate learning aid, not a grade. Green = matched,
-  red = needs review, amber = mutashabih position (still check with a teacher). UI explicitly
-  warns results can be wrong and do not replace a teacher; app is free with no ads/paywall.
+  red = needs review (hover/title explains). UI explicitly warns results can be wrong and do
+  not replace a teacher; app is free with no ads/paywall.
 
 **Offline behavior:** model/ORT are not part of the 47-bundle IndexedDB prep pack; the first
 tasmee session downloads ~83 MB and stores it in Cache Storage `tasmee-model` (both the
@@ -320,12 +338,20 @@ page JSON (with `tasmee`), and `/tasmee/worklet.js` are precached.
 **Known limits:** whisper/quiet audio, recitation style, and connected-joint rules (e.g.
 hamzat wasl, madd length, occasional consonant confusions) can produce false errors; the
 aligner treats any substituted/deleted consonant as an error rather than a soft warning.
+Auto page turn is approximate too: it needs enough clear matching consonants at the start of
+the next page (including after an optional recited basmalah); heavy noise can delay detection
+(more of the next page is then already recited) or, less commonly, miss the transition until
+the next flush, and boundary slicing can be off by a character or two under substitutions/
+deletions (leading extra chars are tolerated as insertions; aligner tests cover 10% probe
+substitutions and all 603 exact transitions with no current-page false positives).
 Verified E2E: page 1 masks 29 mapped words (7 ayah-number glyphs stay unmasked); synthetic
-real-audio recitation resolved all words (mutashabih flagged word gets amber styling);
-page 27 renders 130 words with 125 mapped and 14 glyph spans for merged-glyph `2:181`; page 587
-(end of surah 82 + start of surah 83) can start at `83:1` via the verse select or at `83:2` by
-tapping a word, with the start locked after pressing start; offline reload after killing the
-preview server reaches `listening` with cached model; zero external resource requests.
+real-audio recitation resolved all words and, continuing into Al-Baqarah, auto-turned to page
+2 while still listening (13 words revealed, review muted 21 untouched words); restart returned
+to the locked page 1 / `1:1` start; page 27 renders 130 words with 125 mapped and 14 glyph
+spans for merged-glyph `2:181`; page 587 (end of surah 82 + start of surah 83) can start at
+`83:1` via the verse select or at `83:2` by tapping a word, with the start locked after
+pressing start; offline reload after killing the preview server reaches `listening` with
+cached model; zero external resource requests.
 
 ---
 

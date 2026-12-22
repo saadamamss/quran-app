@@ -2,7 +2,7 @@
 
 > Snapshot of health, features, and metrics. **Last analyzed: 2026-12-22.**
 > Update this file whenever behavior or priorities change.
-> **Branch:** `preloaded`.
+> **Branch:** `tasmee`.
 
 ---
 
@@ -10,17 +10,17 @@
 
 | Check | Result | Evidence |
 |-------|--------|----------|
-| Production build | ✅ Pass | `npm run build` → `✓ 117 modules transformed`, ~4–7 s (+ pack step); `dist/assets/tasmeeWorker-*.js` ~63.9 KB |
-| Bundle size | ✅ Reasonable | JS 335.72 kB (113.16 kB gzip), CSS 50.45 kB (11.48 kB gzip) |
+| Production build | ✅ Pass | `npm run build` → `✓ 117 modules transformed`, ~4.4 s (+ pack step); `dist/assets/tasmeeWorker-*.js` 63.93 KB |
+| Bundle size | ✅ Reasonable | JS 340.30 kB (115.09 kB gzip), CSS 49.98 kB (11.38 kB gzip) |
 | Dev server | ✅ Expected to run | `npm run dev` (predev packs bundles) — not re-verified this session |
-| Unit tests | ⚠️ Tasmee only | `npm run test:tasmee` → 20 Node self-checks pass (aligner/skeleton/fbank/resampler); no full-app runner |
+| Unit tests | ⚠️ Tasmee only | `npm run test:tasmee` → 24 Node self-checks pass (reference/aligner/next-page detector/fbank/resampler); no full-app runner |
 | Lint | ❌ None | No ESLint configured |
 | Type checking | ❌ None | Plain JS + `jsconfig.json` aliases only |
 | Formatting | ✅ Prettier | `npm run format` |
-| Dataset validation | ✅ Pass | `npm run data:validate` → 604 pages, 83,665 words, 6,236 tasmee verses / 77,433 words / 311,886 tokens, 684 mutashabih words |
+| Dataset validation | ✅ Pass | `npm run data:validate` → 604 pages, 83,665 words, 6,236 tasmee verses / 77,433 words / 311,886 tokens (legacy `mut` indexing retained in data, unused by runtime) |
 | Offline bundles | ✅ Pass | `node scripts/pack-resources.mjs --check` → 47 `QFB2` bundles, 604 pages, 49.0 MB |
-| PWA generation | ⚠️ Builds with gaps | SW precache 617 entries (~4.2 MB, includes schema v2 page JSON + worklet); manifest icons still missing; model/ORT cached on first tasmee use |
-| Git working tree | ✅ Clean after commit | Tasmee + schema v2 data changes committed on `preloaded` |
+| PWA generation | ⚠️ Builds with gaps | SW precache 617 entries (4,303.59 KiB, includes schema v2 page JSON + worklet); manifest icons still missing; model/ORT cached on first tasmee use |
+| Git working tree | ✅ Clean after commit | Tasmee + schema v2 data changes committed on `tasmee` |
 
 > **Build note:** the first build failed on Linux because `node_modules` contained the **Windows** Rollup binary (`rollup-win32-x64-msvc`). Installing `@rollup/rollup-linux-x64-gnu@4.44.0` (no tracked-file change) fixed it. See [DEV_GUIDE.md](./DEV_GUIDE.md#5-debugging-tips).
 
@@ -52,8 +52,8 @@
 | Bookmarks (add/remove/list) | ✅ Working | `quranStore` + `BookmarksList` | Persisted |
 | Bookmark → jump to ayah | ❌ Missing | `BookmarksList.goToBookmark` | Only opens modal, no page navigation |
 | App shell | ✅ Working | `layouts/default.vue` | Full-bleed reader with floating top bar hidden by default (toggled by clicking main) + overlay sidebar (search/suwar/juz/bookmarks) + tasmee toggle |
-| Tasmee mode (تسميع) | ✅ Working | `tasmeeStore`, `TasmeeDock`, `MushafPage`, services | Local-only mic → fbank → ONNX phoneme model → skeleton alignment; masks page words, progressive reveal with `ok`/`err`/`mutashabih` verdicts, final review (unheard words muted), restart/stop/exit, page/swipe/audio/click gating. Start position selectable by verse or by tapping a word before starting (locked once started). Approximate aid, not a grade |
-| Tasmee data (schema v2) | ✅ Working | `scripts/augment-pages.mjs` + page JSON `tasmee` | 6,236 verses / 77,433 words / 311,886 tokens; mutashabih flags 259 verses / 684 words; gmap for 4 merged-glyph verses (`2:181`, `8:6`, `13:37`, `37:130`) |
+| Tasmee mode (تسميع) | ✅ Working | `tasmeeStore`, `TasmeeDock`, `MushafPage`, services | Local-only mic → fbank → ONNX phoneme model → skeleton alignment; masks page words, progressive reveal with `ok`/`err` verdicts, automatic page turn when the next page's opening ayah is heard (same session continues), final review (unheard words muted), restart/stop/exit, page/swipe/audio/click gating. Start position selectable by verse or by tapping a word before starting (locked once started). Approximate aid, not a grade |
+| Tasmee data (schema v2) | ✅ Working | `scripts/augment-pages.mjs` + page JSON `tasmee` | 6,236 verses / 77,433 words / 311,886 tokens; gmap for 4 merged-glyph verses (`2:181`, `8:6`, `13:37`, `37:130`); legacy `mut` flags remain in data but are ignored by the runtime |
 | Tasmee offline model cache | ✅ Working | `tasmeeWorker.js` + Cache `tasmee-model` + SW route | First use downloads ~83 MB (ONNX + ORT `.mjs`/`.wasm`) and caches it; offline reload/start reaches `listening`; zero external requests |
 | Dark mode | ✅ Working | `ThemeToggle` + `index.html` | No flash on load; toggle in floating top bar |
 | Settings (font size / translation) | ⚠️ Partial | `quranStore.settings` | Stored but no UI controls consume `fontSize`/`translation`; the old no-op gear button was removed with the top bar |
@@ -112,7 +112,7 @@
 | `hizpdata` | 240 rub' entries (sampled) | ✅ appears complete |
 | `clines` | 11 pages | ⚠️ only pages needing centering |
 | Page fonts | 604 | ✅ |
-| Tasmee reference (`tasmee-verses.json` → page `tasmee`) | 6,236 verses / 77,433 words / 311,886 tokens; 259 mutashabih verses / 684 words | ✅ |
+| Tasmee reference (`tasmee-verses.json` → page `tasmee`) | 6,236 verses / 77,433 words / 311,886 tokens (plus legacy `m`/`mut` fields kept for data compatibility, unused by runtime) | ✅ |
 
 ---
 
@@ -136,8 +136,8 @@
 The **core reading experience is solid and the build is healthy**, and **tasmee (تسميع)** is now
 available as a fully local, offline-capable recitation aid: the page is masked, microphone audio
 is processed in a worker by the local Quran phoneme model (no audio leaves the device), verified
-words reveal progressively with `ok`/`err`/`mutashabih` verdicts, and final review mutes unheard
-words. The one-time offline pack still stores all 47 bundles into IndexedDB for zero-request
+words reveal progressively with `ok`/`err` verdicts, the page turns automatically when the next
+page's opening ayah is heard (same session continues), and final review mutes unheard words. The one-time offline pack still stores all 47 bundles into IndexedDB for zero-request
 reading; first tasmee use additionally caches the ~83 MB model/ORT in `tasmee-model` so later
 sessions work offline. Key remaining work:
 1. Improve alignment robustness / clearly communicate approximate verdicts (teacher review flow).

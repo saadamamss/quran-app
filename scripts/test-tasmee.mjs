@@ -13,6 +13,8 @@ import {
   sliceReference,
   referenceVerseStarts,
   alignObserved,
+  detectNextPage,
+  BASMALAH_SKELETON,
   tokensToSkeletonChars,
 } from '../src/services/tasmee/aligner.js'
 import { TOKENS } from '../src/services/tasmee/tokenTable.js'
@@ -20,8 +22,14 @@ import { StreamingFbank, NUM_BINS } from '../src/services/tasmee/fbank.js'
 import { StreamResampler } from '../src/services/tasmee/resampler.js'
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
-const page1 = JSON.parse(fs.readFileSync(path.join(ROOT, 'public/data/pages/1.json'), 'utf8'))
-const page587 = JSON.parse(fs.readFileSync(path.join(ROOT, 'public/data/pages/587.json'), 'utf8'))
+const loadPage = (n) =>
+  JSON.parse(fs.readFileSync(path.join(ROOT, `public/data/pages/${n}.json`), 'utf8'))
+const page1 = loadPage(1)
+const page2 = loadPage(2)
+const page158 = loadPage(158)
+const page159 = loadPage(159)
+const page587 = loadPage(587)
+const page588 = loadPage(588)
 
 function run(label, fn) {
   try {
@@ -46,11 +54,10 @@ run('page 1 reference: 29 words / 94 consonants in order', () => {
     assert.ok(ref.wordCharEnd[i] > ref.wordCharStart[i], `word ${i} has consonants`)
     assert.equal(ref.words[i].index, i)
   }
-  assert.deepEqual(
-    ref.words.filter((w) => w.mut).map((w) => w.verseKey),
-    ['1:2'],
-    'mutashabih flags survive augmentation',
-  )
+  assert.equal(ref.hasBasmalah, false, 'Al-Fatihah starts with its own basmalah word')
+  assert.equal(buildPageReference(page2).hasBasmalah, true)
+  assert.equal(buildPageReference(page587).hasBasmalah, true)
+  assert.equal(buildPageReference(page588).hasBasmalah, false)
 })
 
 run('verse starts and sliced reference support starting mid-page at another surah', () => {
@@ -69,7 +76,7 @@ run('verse starts and sliced reference support starting mid-page at another sura
   assert.equal(sliced.wordCharEnd[sliced.words.length - 1], sliced.refCodes.length)
   const exactSlice = String.fromCharCode(...sliced.refCodes)
   const a = alignObserved(sliced, exactSlice, { final: true })
-  assert.ok(a.words.every((w) => w.state === 'ok' || w.state === 'mutashabih'))
+  assert.ok(a.words.every((w) => w.state === 'ok'))
   assert.ok(a.words.every((w) => w.consumed))
   assert.equal(a.frontier, sliced.refCodes.length)
   assert.equal(sliceReference(multi, 0), multi)
@@ -91,19 +98,14 @@ function states(alignment) {
   return alignment.words.map((w) => w.state)
 }
 
-run('exact recitation marks every word ok (mutashabih at its flagged word)', () => {
+run('exact recitation marks every word ok', () => {
   const a = alignObserved(ref, exact, { final: true })
   assert.equal(ref.words.length, 29)
   assert.equal(a.frontier, a.refChars)
   for (let i = 0; i < ref.words.length; i++) {
     const w = a.words[i]
-    if (ref.words[i].mut) {
-      assert.equal(w.state, 'mutashabih')
-      assert.equal(w.matched, true)
-    } else {
-      assert.equal(w.state, 'ok', `word ${i} ${ref.words[i].text}`)
-      assert.equal(w.matched, true)
-    }
+    assert.equal(w.state, 'ok', `word ${i} ${ref.words[i].text}`)
+    assert.equal(w.matched, true)
     assert.equal(w.consumed, true)
   }
 })
@@ -121,7 +123,7 @@ run('optional hamzat wasl at word starts is tolerated (pronounced or elided)', (
   for (let i = 0; i < ref.words.length; i++) {
     const w = a.words[i]
     assert.equal(w.matched, true, `word ${i} ${ref.words[i].text}`)
-    assert.equal(w.state, ref.words[i].mut ? 'mutashabih' : 'ok')
+    assert.equal(w.state, 'ok')
   }
   assert.equal(a.frontier, a.refChars)
 })
@@ -143,7 +145,7 @@ run('wrong first consonant is reported as an error on the first word only', () =
   assert.equal(a.words[0].state, 'err')
   assert.equal(a.words[0].matched, false)
   for (let i = 1; i < ref.words.length; i++) {
-    assert.equal(a.words[i].state, ref.words[i].mut ? 'mutashabih' : 'ok')
+    assert.equal(a.words[i].state, 'ok')
   }
 })
 
@@ -165,8 +167,8 @@ run('skipping the first word catches up and flags the skipped word', () => {
   assert.equal(a.words[1].state, 'err')
   assert.equal(a.words[2].state, 'ok')
   assert.equal(a.frontier, a.refChars)
-  assert.equal(a.words.filter((w) => w.state === 'ok').length, 27)
-  assert.equal(a.words.filter((w) => w.state === 'mutashabih').length, 1)
+  assert.equal(a.words.filter((w) => w.state === 'ok').length, 28)
+  assert.equal(a.words.filter((w) => w.state === 'err').length, 1)
 })
 
 run('wrong last word is flagged while the rest stay ok', () => {
@@ -177,14 +179,14 @@ run('wrong last word is flagged while the rest stay ok', () => {
   const a = alignObserved(ref, wrong, { final: true })
   assert.equal(a.words[last].state, 'err')
   for (let i = 0; i < last; i++) {
-    assert.equal(a.words[i].state, ref.words[i].mut ? 'mutashabih' : 'ok')
+    assert.equal(a.words[i].state, 'ok')
   }
 })
 
 run('leading noise does not mark the page wrong', () => {
   const a = alignObserved(ref, 'زز' + exact, { final: true })
   for (let i = 0; i < ref.words.length; i++) {
-    assert.equal(a.words[i].state, ref.words[i].mut ? 'mutashabih' : 'ok')
+    assert.equal(a.words[i].state, 'ok')
   }
 })
 
@@ -192,7 +194,7 @@ run('early stop marks heard words ok and untouched words pending', () => {
   const cut = ref.wordCharStart[5]
   const a = alignObserved(ref, exact.slice(0, cut), { final: true })
   for (let i = 0; i < 5; i++) {
-    assert.equal(a.words[i].state, ref.words[i].mut ? 'mutashabih' : 'ok')
+    assert.equal(a.words[i].state, 'ok')
   }
   for (let i = 5; i < ref.words.length; i++) assert.equal(a.words[i].state, 'pending')
 })
@@ -200,20 +202,132 @@ run('early stop marks heard words ok and untouched words pending', () => {
 run('early stop in the middle of a word flags that word as err at final review', () => {
   const cut = ref.wordCharStart[3] + 1
   const a = alignObserved(ref, exact.slice(0, cut), { final: true })
-  assert.equal(a.words[2].state, ref.words[2].mut ? 'mutashabih' : 'ok')
+  assert.equal(a.words[2].state, 'ok')
   assert.equal(a.words[3].state, 'err')
   for (let i = 4; i < ref.words.length; i++) assert.equal(a.words[i].state, 'pending')
 })
 
-run('mutashabih word stays mutashabih both when matched and when wrong', () => {
-  const mutIdx = ref.words.findIndex((w) => w.mut)
-  const s = ref.wordCharStart[mutIdx]
-  const e = ref.wordCharEnd[mutIdx]
-  const wrong = exact.slice(0, s) + 'ز'.repeat(e - s) + exact.slice(e)
-  const a = alignObserved(ref, wrong, { final: true })
-  assert.equal(a.words[mutIdx].state, 'mutashabih')
-  assert.equal(a.words[mutIdx].matched, false)
-  assert.ok(a.words.every((w, i) => i === mutIdx || w.state === 'ok'))
+run('next-page detector: exact transitions advance and slice at the next page', () => {
+  const cases = [
+    [page1, page2],
+    [page2, loadPage(3)],
+    [page587, page588],
+  ]
+  for (const [curPage, nextPage] of cases) {
+    const cur = buildPageReference(curPage)
+    const next = buildPageReference(nextPage)
+    const curText = String.fromCharCode(...cur.refCodes)
+    const nextText = String.fromCharCode(...next.refCodes)
+    const basm = next.hasBasmalah ? BASMALAH_SKELETON : ''
+    const observed = curText + basm + nextText.slice(0, 120)
+    const d = detectNextPage(next, observed, { previousRef: cur })
+    assert.equal(d.detected, true, `expected detection to page ${next.words[0].verseKey}`)
+    assert.equal(observed.slice(d.nextStart, d.nextStart + 64), nextText.slice(0, 64))
+    // Also works when the reciter omits the displayed basmalah.
+    const withoutBasm = curText + nextText.slice(0, 120)
+    const d2 = detectNextPage(next, withoutBasm, { previousRef: cur })
+    assert.equal(d2.detected, true, 'basmalah is optional')
+    assert.equal(withoutBasm.slice(d2.nextStart, d2.nextStart + 64), nextText.slice(0, 64))
+  }
+})
+
+run('next-page detector: current page alone (and repeated-phrase page 158) does not advance', () => {
+  const pairs = [
+    [page1, page2],
+    [page158, page159],
+    [page587, page588],
+  ]
+  for (const [curPage, nextPage] of pairs) {
+    const cur = buildPageReference(curPage)
+    const next = buildPageReference(nextPage)
+    const curText = String.fromCharCode(...cur.refCodes)
+    assert.equal(detectNextPage(next, curText, { previousRef: cur }).detected, false)
+    // Even a truncated emission near the end of the current page must not turn it.
+    for (let len = Math.max(64, curText.length - 120); len < curText.length; len += 16) {
+      assert.equal(
+        detectNextPage(next, curText.slice(0, len), { previousRef: cur }).detected,
+        false,
+      )
+    }
+  }
+})
+
+run('next-page detector tolerates recognition errors and delayed observations', () => {
+  const cur = buildPageReference(page1)
+  const next = buildPageReference(page2)
+  const curText = String.fromCharCode(...cur.refCodes)
+  const nextText = String.fromCharCode(...next.refCodes)
+  const fullObserved = curText + BASMALAH_SKELETON + nextText
+  const d = detectNextPage(next, fullObserved, { previousRef: cur })
+  assert.equal(d.detected, true)
+  assert.equal(fullObserved.slice(d.nextStart, d.nextStart + 64), nextText.slice(0, 64))
+  // The reciter may already be several words into the next page before a
+  // token batch is processed; extra trailing observed chars are ignored.
+  for (const X of [64, 120, 300, 700]) {
+    const observed = curText + BASMALAH_SKELETON + nextText.slice(0, X)
+    const dx = detectNextPage(next, observed, { previousRef: cur })
+    assert.equal(dx.detected, true, `delayed detection with ${X} next-page chars`)
+    assert.equal(observed.slice(dx.nextStart, dx.nextStart + 64), nextText.slice(0, 64))
+  }
+  // Corrupt ~10% of the opening consonants with substitutions.
+  const probe = nextText
+    .slice(0, 64)
+    .split('')
+    .map((c, i) => (i % 11 === 3 ? 'ز' : c))
+    .join('')
+  const noisy = curText + BASMALAH_SKELETON + probe + nextText.slice(64, 90)
+  const dn = detectNextPage(next, noisy, { previousRef: cur })
+  assert.equal(dn.detected, true)
+  assert.ok(dn.ratio >= 0.72)
+  assert.equal(noisy.slice(dn.nextStart, dn.nextStart + 64), probe)
+})
+
+run('next-page detector works when a session starts mid-page', () => {
+  const full = buildPageReference(page587)
+  const start = referenceVerseStarts(full).find((v) => v.key === '83:1')
+  assert.ok(start && start.wordIndex > 0)
+  const cur = sliceReference(full, start.wordIndex)
+  const next = buildPageReference(page588)
+  const curText = String.fromCharCode(...cur.refCodes)
+  const nextText = String.fromCharCode(...next.refCodes)
+  const observed = curText + nextText.slice(0, 120)
+  const d = detectNextPage(next, observed, { previousRef: cur })
+  assert.equal(d.detected, true)
+  assert.equal(observed.slice(d.nextStart, d.nextStart + 64), nextText.slice(0, 64))
+})
+
+run('next-page detector: all 603 page transitions detect, with no current-page false positives', () => {
+  const all = Array.from({ length: 604 }, (_, i) => buildPageReference(loadPage(i + 1)))
+  for (let p = 1; p < 604; p++) {
+    const cur = all[p - 1]
+    const next = all[p]
+    const curText = String.fromCharCode(...cur.refCodes)
+    const nextText = String.fromCharCode(...next.refCodes)
+    const basm = next.hasBasmalah ? BASMALAH_SKELETON : ''
+    const withBasm = curText + basm + nextText.slice(0, 80)
+    const d = detectNextPage(next, withBasm, { previousRef: cur })
+    assert.equal(d.detected, true, `transition ${p} -> ${p + 1}`)
+    assert.equal(
+      withBasm.slice(d.nextStart, d.nextStart + 64),
+      nextText.slice(0, 64),
+      `slice at transition ${p} -> ${p + 1}`,
+    )
+    if (next.hasBasmalah) {
+      const withoutBasm = curText + nextText.slice(0, 80)
+      const d2 = detectNextPage(next, withoutBasm, { previousRef: cur })
+      assert.equal(d2.detected, true, `optional basmalah ${p} -> ${p + 1}`)
+      assert.equal(
+        withoutBasm.slice(d2.nextStart, d2.nextStart + 64),
+        nextText.slice(0, 64),
+      )
+    }
+    // Full current-page recitation alone must never trigger a page turn.
+    assert.equal(
+      detectNextPage(next, curText, { previousRef: cur }).detected,
+      false,
+      `false positive ${p} -> ${p + 1}`,
+    )
+  }
 })
 
 run('empty observation leaves every word pending', () => {

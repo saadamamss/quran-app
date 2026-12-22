@@ -5,7 +5,7 @@
 > lines, neighbours are preloaded, the dataset is precached for offline use, and a one-time
 > start-screen download stores all 604 pages + fonts in IndexedDB (47 `QFB2` bundles) for
 > zero-request / fully offline reading.
-> **Branch:** `preloaded`.
+> **Branch:** `tasmee`.
 > **Source of truth:** `scripts/fetch-pages.mjs` (generator), `scripts/augment-pages.mjs`
 > (tasmee reference augmentation), and `scripts/validate-pages.mjs` (validator).
 
@@ -81,25 +81,25 @@ base64 uint8), ~4.2 MB precached in total with the app shell.
   "words": ["ٱلْبِرَّ", "..."],           // normal Arabic words, one per reference word
   "tokens": "<base64 uint8>",             // reference phoneme token ids (0..250)
   "bounds": [0, 4, 10, ...],              // length words.length + 1; token offsets per word
-  "mut": [0, 2],                          // optional; indices of mutashabih words
   "gmap": [1, 1, 2, 1, ...]               // optional; merged-glyph map (see below)
+  // legacy files may also include "mut": [...] — ignored by the runtime
 }
 ```
 
 - **Reference source:** `scripts/data/tasmee-verses.json` — generated from the
   `quran-phoneme-zipformer` tokenizer/reference (all 6,236 verses, 77,433 words, 311,886
-  tokens; 259 mutashabih verses / 684 flagged words). `tokens` are base64-encoded uint8 ids
-  from the 251-token vocabulary (`public/models/tokens.txt`, id 250 = CTC blank).
+  tokens). `tokens` are base64-encoded uint8 ids from the 251-token vocabulary
+  (`public/models/tokens.txt`, id 250 = CTC blank).
 - **`bounds`** partition the token stream per word; `bounds.length === words.length + 1`,
   `bounds[0] === 0` and `bounds[n] === tokens byte length`.
-- **`mut`** (optional) marks words in known mutashabihat positions; the aligner reports them as
-  `mutashabih` instead of `ok`/`err` (and `mutashabih` + miss styling when wrong).
+- **`mut`** (optional, legacy) may still exist in committed page files and manifest stats for
+  backward compatibility; the aligner/UI do not read it.
 - **`gmap`** (optional) is present only for the four verses where the quran.com page data
   merges two Quran words into one PUA glyph item: `2:181`, `8:6`, `13:37`, `37:130`. It lists
   how many reference words each **displayed** glyph represents (excluding the trailing
   ayah-number glyph) and sums to `words.length`. All other verses are 1:1. `MushafPage` maps
   span → reference word(s) using this; glyph verdict precedence is
-  `err > mutashabih > ok > pending`.
+  `err > ok > pending`.
 
 ### 2.2 Line types
 
@@ -174,9 +174,10 @@ node scripts/augment-pages.mjs --dir /tmp/sample --reference scripts/data/tasmee
 ```
 
 `scripts/augment-pages.mjs` reads `public/data/pages/*.json` and the reference, checks glyph
-counts (including `gmap` for the four merged-glyph verses), validates token ids/bounds/mut
-indices, writes each page with `schemaVersion: 2` + `tasmee`, and updates `manifest.json`
-(`schemaVersion: 2`, `tasmee: { reference, verses, words, mutashabihVerses, mutashabihWords }`).
+counts (including `gmap` for the four merged-glyph verses), validates token ids/bounds and
+legacy mut indices, writes each page with `schemaVersion: 2` + `tasmee`, and updates
+`manifest.json` (`schemaVersion: 2`, `tasmee: { reference, verses, words, ... }`; existing
+legacy `mutashabihVerses`/`mutashabihWords` stats are retained for data compatibility).
 Re-running is idempotent. `npm run data:fetch` only produces v1 layout files, so always run
 `npm run data:augment` after a fetch and then `npm run data:validate` and rebuild the offline
 bundles (`npm run build` / `prebuild` repacks if sources changed; bump `PACK_VERSION` /
@@ -232,9 +233,9 @@ regresses; `firstVerse` matches the first word run; **Surah 9 never followed by 
 **page 1 has no duplicate basmalah line**; manifest schema and per-file stats. Schema v2
 additions: `tasmee` is an object keyed by verse; every verse on the page has an entry; `words`
 non-empty; `tokens` is valid base64 ≤ 250 ids; `bounds` has `words.length + 1` entries, starts
-at 0, ends at token count, and strictly increases; `mut` indices are unique and in range;
-`gmap` length matches displayed glyphs and sums to word count; manifest `tasmee` stats match
-page totals.
+at 0, ends at token count, and strictly increases; legacy `mut` indices (when present) are
+unique and in range; `gmap` length matches displayed glyphs and sums to word count; manifest
+`tasmee` stats match page totals.
 
 Exit code is non-zero on any error.
 

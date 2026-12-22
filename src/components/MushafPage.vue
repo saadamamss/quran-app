@@ -274,12 +274,10 @@ function mappedFlatIndices(lineIndex, runIndex, wordIndex) {
 function wordVerdict(lineIndex, runIndex, wordIndex) {
   const indices = mappedFlatIndices(lineIndex, runIndex, wordIndex)
   if (!indices) return null
-  const offset = tasmeeStore.startWordIndex
+  const offset = tasmeeStore.activeWordOffset
   const results = tasmeeStore.results
   let anyActive = false
   let anyErr = false
-  let anyMut = false
-  let mutMatched = true
   let anyPending = false
   for (const flatIndex of indices) {
     if (flatIndex < offset) continue
@@ -288,14 +286,9 @@ function wordVerdict(lineIndex, runIndex, wordIndex) {
     anyActive = true
     if (r.state === 'pending') anyPending = true
     else if (r.state === 'err') anyErr = true
-    else if (r.state === 'mutashabih') {
-      anyMut = true
-      if (!r.matched) mutMatched = false
-    }
   }
   if (!anyActive) return null
   if (anyErr) return { state: 'err' }
-  if (anyMut) return { state: 'mutashabih', matched: mutMatched }
   if (anyPending) return { state: 'pending' }
   return { state: 'ok' }
 }
@@ -303,10 +296,11 @@ function wordVerdict(lineIndex, runIndex, wordIndex) {
 function wordClass(lineIndex, runIndex, wordIndex) {
   const indices = mappedFlatIndices(lineIndex, runIndex, wordIndex)
   if (!indices) return ''
+  const onStartPage = tasmeeStore.startPage === props.pageNumber
+  const isStartWord =
+    onStartPage && indices.includes(tasmeeStore.startWordIndex)
   if (tasmeeStore.pickingStart && tasmeeStore.canChooseStart) {
-    return indices.includes(tasmeeStore.startWordIndex)
-      ? 'tasmee-start-candidate tasmee-start-word'
-      : 'tasmee-start-candidate'
+    return isStartWord ? 'tasmee-start-candidate tasmee-start-word' : 'tasmee-start-candidate'
   }
   const verdict = wordVerdict(lineIndex, runIndex, wordIndex)
   let cls = ''
@@ -317,11 +311,9 @@ function wordClass(lineIndex, runIndex, wordIndex) {
       cls = 'tasmee-ok'
     } else if (verdict.state === 'err') {
       cls = 'tasmee-err'
-    } else if (verdict.state === 'mutashabih') {
-      cls = verdict.matched ? 'tasmee-mutashabih' : 'tasmee-mutashabih tasmee-mut-miss'
     }
   }
-  if (indices.includes(tasmeeStore.startWordIndex)) {
+  if (isStartWord) {
     cls = cls ? `${cls} tasmee-start-word` : 'tasmee-start-word'
   }
   return cls
@@ -344,10 +336,6 @@ function wordTitle(lineIndex, runIndex, wordIndex) {
       return 'مطابقة'
     case 'err':
       return 'لم تطابق — راجع مع معلمك'
-    case 'mutashabih':
-      return verdict.matched
-        ? 'موضع متشابه — تحقق منه مع معلمك'
-        : 'موضع متشابه لم يطابق — راجع مع معلمك'
     default:
       return undefined
   }
@@ -578,24 +566,6 @@ const wordunhovered = (e) => {
 :global(.dark) .word.tasmee-err {
   color: #fda4af !important;
   background: rgba(244, 63, 94, 0.22);
-}
-
-.word.tasmee-mutashabih {
-  color: #b45309 !important;
-  background: rgba(245, 158, 11, 0.16);
-  border-radius: 4px;
-  box-shadow: inset 0 -2px 0 rgba(245, 158, 11, 0.6);
-}
-:global(.dark) .word.tasmee-mutashabih {
-  color: #fcd34d !important;
-  background: rgba(245, 158, 11, 0.2);
-}
-.word.tasmee-mutashabih.tasmee-mut-miss {
-  box-shadow: inset 0 0 0 1px rgba(245, 158, 11, 0.75);
-  border-bottom: 2px dashed rgba(180, 83, 9, 0.75);
-}
-:global(.dark) .word.tasmee-mutashabih.tasmee-mut-miss {
-  border-bottom-color: rgba(252, 211, 77, 0.8);
 }
 
 /* Review: words never reached stay revealed but muted. */

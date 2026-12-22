@@ -56,8 +56,8 @@
           class="rounded-xl border border-amber-500/25 bg-amber-50/80 px-3 py-2 text-[11px] leading-5 text-amber-900 dark:border-amber-400/20 dark:bg-amber-400/10 dark:text-amber-200"
         >
           <span class="font-bold">تنبيه مهم:</span> التسميع أداة تعليمية تقديرية لمساعدة الحفظ، وقد
-          تخطئ في المدود والتجويد والمواضع المتشابهة. لا تُعدّ حكمًا نهائيًا على التلاوة ولا تغني
-          عن العرض والتسميع على معلم.
+          تخطئ في المدود والتجويد وبعض الكلمات. لا تُعدّ حكمًا نهائيًا على التلاوة ولا تغني عن
+          العرض والتسميع على معلم.
         </p>
       </div>
     </Transition>
@@ -245,12 +245,6 @@
               class="rounded-md bg-rose-600/10 px-1.5 py-0.5 text-rose-700 dark:bg-rose-400/15 dark:text-rose-300"
             >
               خطأ {{ store.stats.err }}
-            </span>
-            <span
-              v-if="store.stats.mutashabih"
-              class="rounded-md bg-amber-500/15 px-1.5 py-0.5 text-amber-700 dark:bg-amber-400/15 dark:text-amber-300"
-            >
-              متشابه {{ store.stats.mutashabih }}
             </span>
             <span
               v-if="store.stats.pending"
@@ -482,11 +476,11 @@ const hint = computed(() => {
     case 'starting':
       return 'جارٍ تجهيز الميكروفون…'
     case 'listening':
-      return 'اقرأ الآيات بصوت واضح، وستُكشف الكلمات تدريجيًا حسب مطابقتها.'
+      return 'اقرأ بصوت واضح، وستُكشف الكلمات وتنتقل الصفحة تلقائيًا عند بدء الصفحة التالية.'
     case 'finishing':
       return 'جارٍ إنهاء الاستماع وتحليل التسجيل…'
     case 'review':
-      return 'راجع الكلمات الملوّنة: الأخضر مطابق، الأحمر يحتاج مراجعة، والكهرماني موضع متشابه.'
+      return 'راجع الكلمات الملوّنة: الأخضر مطابق، والأحمر يحتاج مراجعة.'
     case 'error':
       return 'تعذر إكمال التسميع. راجع الرسالة ثم أعد المحاولة أو أنهِ الوضع.'
     default:

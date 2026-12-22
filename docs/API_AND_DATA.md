@@ -194,13 +194,13 @@ Precomputed, committed Mushaf page data produced by `scripts/fetch-pages.mjs`, a
 Each file contains `schemaVersion: 2`, page metadata (`juz`, `hizb`, `rub`, `surahs`,
 `firstVerse`, `hizbLine`, `hizbLabel`), the 15 precomputed `lines[]` (word runs, basmalahs,
 surah headers, centering flags), and `tasmee` (per-verse normal Arabic words, base64 reference
-phoneme token ids, per-word bounds, mutashabih word indices, and `gmap` for four merged-glyph
-verses). This replaces the old runtime derivation from the quran.com page API. Full schema and
+phoneme token ids, per-word bounds, and `gmap` for four merged-glyph verses; legacy `mut`
+word indices may still be present in the data but are ignored by the runtime). This replaces the old runtime derivation from the quran.com page API. Full schema and
 rules: **[PAGE_DATA_PIPELINE.md](./PAGE_DATA_PIPELINE.md)**.
 
 `scripts/data/tasmee-verses.json` is the committed tasmee reference keyed by verse
-(`{ w: words, t: base64 tokens, b: bounds, m?: mut indices }`): 6,236 verses, 77,433 words,
-311,886 tokens, 259 mutashabih verses / 684 flagged words.
+(`{ w: words, t: base64 tokens, b: bounds, m?: legacy unused indices }`): 6,236 verses,
+77,433 words, 311,886 tokens.
 
 The remaining datasets below are **hand-maintained** JS modules. Keep them in sync if the
 Mushaf edition changes; the generator also reads `CLines.js` and `Hizb.js`.

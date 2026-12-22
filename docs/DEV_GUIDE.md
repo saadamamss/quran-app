@@ -102,11 +102,11 @@ npm install --no-save @rollup/rollup-linux-x64-gnu@4.44.0
 - These are hand-maintained. A safer long-term approach is generating them from the installed `quran-json` package.
 
 ### Update tasmee reference / alignment
-1. Reference tokens live in `scripts/data/tasmee-verses.json` (keyed by verse: `w` words, `t` base64 token ids, `b` bounds, optional `m` mut indices).
+1. Reference tokens live in `scripts/data/tasmee-verses.json` (keyed by verse: `w` words, `t` base64 token ids, `b` bounds; optional legacy `m` indices are unused by the runtime).
 2. Token vocabulary/skeleton normalizer: `src/services/tasmee/tokenTable.js` and `skeleton.js` (must match `public/models/tokens.txt`).
 3. Run `npm run data:augment` to rewrite page `tasmee` fields + manifest, then `npm run data:validate`.
 4. Run `npm run test:tasmee` for aligner/fbank/resampler checks.
-5. Alignment/scoring logic lives in `src/services/tasmee/aligner.js` (semi-global DP; word verdicts); UI mapping/gating lives in `MushafPage.vue`.
+5. Alignment/scoring logic lives in `src/services/tasmee/aligner.js` (semi-global DP; word verdicts; `detectNextPage` auto page-turn probe); store auto-advance lives in `tasmeeStore.js`; UI mapping/gating lives in `MushafPage.vue`.
 6. If the model/I/O changes, update `public/models/model-io.json` and the bundled `src/services/tasmee/modelIo.json`, bump model files, and clear Cache Storage `tasmee-model` in the browser.
 
 ---
@@ -127,6 +127,7 @@ npm install --no-save @rollup/rollup-linux-x64-gnu@4.44.0
 | Tasmee mic error / no listening | Gesture/mic permission or AudioContext rate | `tasmeeStore.error`; `startAudioCapture` (16 kHz worklet or device-rate resample); local `/tasmee/worklet.js`; Firefox needs blob URLs for ORT, already handled |
 | Tasmee stuck loading model | Model/ORT fetch failed or cache mismatch | DevTools Network/Cache Storage `tasmee-model`; `/models/quran_phoneme_zipformer.onnx`, `/models/ort/*`; worker `sid` guard |
 | Tasmee false errors | Approximate model/alignment | Compare observed tokens with `tasmee` reference; word-initial hamzat wasl `ء` is tolerated; document as learning aid |
+| Tasmee page does not auto-advance | Next page opening not matched yet / noisy audio / probe not reached | Detector needs ~46 matched consonants of the next page's opening probe after the current page reference; verify `nextRef` loaded and inspect `detectNextPage` output; recitation continues and finish flush retries detection |
 | Tasmee UI words not masked | Page JSON missing `tasmee`/schema v2 | Check `pageData.tasmee`, `pageVerseOrder`, `glyphWordMap`; re-run `npm run data:augment` + rebuild bundles |
 | Build fails on rollup binary | Cross-platform node_modules | Section 2 above |
 
@@ -176,11 +177,12 @@ Use this before shipping a change:
 - [ ] Clicking the main reader toggles the floating top bar; sidebar button opens overlay; **تسميع** button enters tasmee mode.
 - [ ] On tasmee page: words masked (ayah-number glyphs visible), audio player hidden, sidebar shows locked notice, word clicks/swipes disabled; bottom dock shows the **ابدأ من** verse select + **تحديد كلمة** picker and **بدء التسميع**.
 - [ ] Start position: on a multi-surah page (e.g. 587: surah 82 end + surah 83 start), choosing `سورة المطففين · ١` or tapping its first word with **تحديد كلمة** leaves earlier words visible and masks only from the chosen word onward; the chosen word has an outline marker. After starting, the selector/button are disabled (**البداية مثبتة**) and **إعادة المحاولة** keeps that start; exit/re-enter to pick another.
-- [ ] Start tasmee with a microphone: model loads/compiles (first run downloads ~83 MB into Cache Storage `tasmee-model`), phase reaches **يستمع الآن**; reciting reveals words progressively with green/red/amber styling; **إيقاف والمراجعة** ends in review with untouched words muted; **إعادة المحاولة** restarts; exit restores normal reader.
+- [ ] Start tasmee with a microphone: model loads/compiles (first run downloads ~83 MB into Cache Storage `tasmee-model`), phase reaches **يستمع الآن**; reciting reveals words progressively with green/red styling; **إيقاف والمراجعة** ends in review with untouched words muted; **إعادة المحاولة** restarts; exit restores normal reader.
+- [ ] Auto page turn: while listening on a page, recite through its end and into the next page's opening ayah (with or without the displayed basmalah); the reader turns to the next page automatically, keeps listening, masks/reveals the new page's words from the start, and the same locked start page/word is restored on **إعادة المحاولة**.
 - [ ] Info popover shows model credit, no-profit license, local/privacy note, and teacher disclaimer.
 - [ ] Page 27 tasmee (merged-glyph `2:181`): all mapped words mask (130 displayed words / 125 mapped; 14 glyphs in `2:181`) with no errors.
 - [ ] Offline tasmee: after one tasmee session, kill preview server, reload, enter tasmee and start → reaches listening using cached model/ORT; Network shows no external requests.
-- [ ] `npm run test:tasmee` passes (20 checks); `npm run data:validate` passes; `npm run build` passes; `dist/` generated (including `dist/font-bundles/` with 47 `.bin` files).
+- [ ] `npm run test:tasmee` passes (24 checks); `npm run data:validate` passes; `npm run build` passes; `dist/` generated (including `dist/font-bundles/` with 47 `.bin` files).
 - [ ] After prep, turn off network (or kill preview) and reload: unvisited pages (e.g. 42, 250) render with correct fonts and **zero** requests to `/fonts/`, `/data/pages/` or `/font-bundles/` in the Network panel.
 - [ ] Skip mode offline: previously visited pages render; a never-opened page shows the font retry message.
 
@@ -198,7 +200,7 @@ Use this before shipping a change:
 
 ## 8. Git notes
 
-- Current branch: `preloaded` (also `page-data`, `main`, `master`; `origin/preloaded`, `origin/page-data`).
+- Current branch: `tasmee` (also `preloaded`, `page-data`, `main`, `master`; `origin/tasmee`, `origin/preloaded`, `origin/page-data`).
 - Recent history: init → UX improvements → player → readers → offline pack → full-bleed reader → tasmee (schema v2 pages + local ONNX pipeline).
 - Commit style is short lowercase phrases (e.g. `make player`, `ux improve 1`).
 - Working tree was clean at analysis time.
@@ -221,4 +223,4 @@ If you're new and want to help, these are high-value and low-risk:
 
 - Analyzed on **Linux**, Node **v24.15.0**, npm **11.12.1**.
 - `node_modules` initially contained a **Windows** Rollup binary; the Linux binary was installed to verify the build.
-- Production build verified: `117 modules transformed`, JS 335.72 kB (113.16 kB gzip) / CSS 50.45 kB (11.48 kB gzip), worker `tasmeeWorker-*.js` 63.93 kB, PWA precache 617 entries (~4.2 MB), 47 generated font/page bundles (~49 MB), `npm run test:tasmee` 20/20, `npm run data:validate` valid.
+- Production build verified: `117 modules transformed`, JS ~340 kB (~115 kB gzip) / CSS ~50 kB (~11 kB gzip), worker `tasmeeWorker-*.js` ~64 kB, PWA precache 617 entries (~4.3 MB), 47 generated font/page bundles (~49 MB), `npm run test:tasmee` 24/24, `npm run data:validate` valid.
