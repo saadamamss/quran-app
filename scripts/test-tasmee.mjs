@@ -231,6 +231,61 @@ run('next-page detector: exact transitions advance and slice at the next page', 
   }
 })
 
+run('next-page detector advances as soon as the opening word is heard', () => {
+  const cases = [
+    [page1, page2],
+    [page2, loadPage(3)],
+  ]
+  for (const [curPage, nextPage] of cases) {
+    const cur = buildPageReference(curPage)
+    const next = buildPageReference(nextPage)
+    const curText = String.fromCharCode(...cur.refCodes)
+    const nextText = String.fromCharCode(...next.refCodes)
+    const firstWordChars = next.wordCharEnd[0] - next.wordCharStart[0]
+    const earlyChars = Math.max(6, firstWordChars)
+    const basm = next.hasBasmalah ? BASMALAH_SKELETON : ''
+    const withBasm = curText + basm + nextText.slice(0, earlyChars)
+    const d = detectNextPage(next, withBasm, { previousRef: cur })
+    assert.equal(d.detected, true, `expected early detection to page ${next.words[0].verseKey}`)
+    assert.ok(d.probeChars <= earlyChars, `used too long a probe: ${d.probeChars}`)
+    assert.equal(
+      withBasm.slice(d.nextStart, d.nextStart + earlyChars),
+      nextText.slice(0, earlyChars),
+    )
+    // The opening word is already complete and ok when the page turns.
+    const turned = alignObserved(next, withBasm.slice(d.nextStart), { final: false })
+    assert.equal(turned.words[0].state, 'ok', `opening word at page ${next.words[0].verseKey}`)
+    // The same page turn works when the displayed basmalah is omitted.
+    const withoutBasm = curText + nextText.slice(0, earlyChars)
+    const d2 = detectNextPage(next, withoutBasm, { previousRef: cur })
+    assert.equal(d2.detected, true, 'opening word detected without basmalah')
+    assert.equal(
+      withoutBasm.slice(d2.nextStart, d2.nextStart + earlyChars),
+      nextText.slice(0, earlyChars),
+    )
+    const turned2 = alignObserved(next, withoutBasm.slice(d2.nextStart), { final: false })
+    assert.equal(turned2.words[0].state, 'ok', `opening word without basmalah`)
+  }
+})
+
+run('next-page detector does not fire on only the first few letters of the opening word', () => {
+  const cur = buildPageReference(page1)
+  const next = buildPageReference(page2)
+  const curText = String.fromCharCode(...cur.refCodes)
+  const nextText = String.fromCharCode(...next.refCodes)
+  const firstWordChars = next.wordCharEnd[0] - next.wordCharStart[0]
+  const partial = curText + BASMALAH_SKELETON + nextText.slice(0, firstWordChars - 2)
+  assert.equal(detectNextPage(next, partial, { previousRef: cur }).detected, false)
+})
+
+run('next-page detector ignores a recited basmalah without the opening word', () => {
+  const cur = buildPageReference(page1)
+  const next = buildPageReference(page2)
+  const curText = String.fromCharCode(...cur.refCodes)
+  const basmOnly = curText + BASMALAH_SKELETON
+  assert.equal(detectNextPage(next, basmOnly, { previousRef: cur }).detected, false)
+})
+
 run('next-page detector: current page alone (and repeated-phrase page 158) does not advance', () => {
   const pairs = [
     [page1, page2],
@@ -304,21 +359,23 @@ run('next-page detector: all 603 page transitions detect, with no current-page f
     const curText = String.fromCharCode(...cur.refCodes)
     const nextText = String.fromCharCode(...next.refCodes)
     const basm = next.hasBasmalah ? BASMALAH_SKELETON : ''
-    const withBasm = curText + basm + nextText.slice(0, 80)
+    const earlyChars = Math.max(6, next.wordCharEnd[0] - next.wordCharStart[0])
+    const withBasm = curText + basm + nextText.slice(0, earlyChars)
     const d = detectNextPage(next, withBasm, { previousRef: cur })
     assert.equal(d.detected, true, `transition ${p} -> ${p + 1}`)
+    assert.ok(d.probeChars <= earlyChars, `probe at transition ${p} -> ${p + 1}`)
     assert.equal(
-      withBasm.slice(d.nextStart, d.nextStart + 64),
-      nextText.slice(0, 64),
+      withBasm.slice(d.nextStart, d.nextStart + earlyChars),
+      nextText.slice(0, earlyChars),
       `slice at transition ${p} -> ${p + 1}`,
     )
     if (next.hasBasmalah) {
-      const withoutBasm = curText + nextText.slice(0, 80)
+      const withoutBasm = curText + nextText.slice(0, earlyChars)
       const d2 = detectNextPage(next, withoutBasm, { previousRef: cur })
       assert.equal(d2.detected, true, `optional basmalah ${p} -> ${p + 1}`)
       assert.equal(
-        withoutBasm.slice(d2.nextStart, d2.nextStart + 64),
-        nextText.slice(0, 64),
+        withoutBasm.slice(d2.nextStart, d2.nextStart + earlyChars),
+        nextText.slice(0, earlyChars),
       )
     }
     // Full current-page recitation alone must never trigger a page turn.

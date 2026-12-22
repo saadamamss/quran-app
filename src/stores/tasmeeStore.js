@@ -5,8 +5,8 @@
  * the local ONNX model (first time only, in a dedicated worker), opens the
  * microphone and streams 16 kHz audio -> worker emits CTC tokens -> tokens are
  * aligned live to the page reference -> verified words are revealed with
- * ok / err verdicts. Once the current page is completed, the next page's
- * opening consonants are detected in the same stream and the page turns
+ * ok / err verdicts. Once the current page reaches its last word, the next
+ * page's opening word is detected in the same stream and the page turns
  * automatically while the session continues -> stop flushes the audio and
  * enters a final review state.
  *
@@ -194,13 +194,28 @@ function detectAdvance(store) {
 }
 
 /**
- * Align the live token stream to the active page. Once the next page's
- * opening probe is heard after the current page, switch to that page and
- * keep aligning there in the same session.
+ * True once the live alignment has reached the last word of the reference.
+ * The observed consonant stream is usually shorter than the reference (the
+ * model elides or drops some consonants), so this is checked against the
+ * alignment frontier rather than the raw observed length. Reaching the last
+ * word's first consonant is enough: the next-page detector itself verifies
+ * that the current page reference is crossed before the opening probe.
+ */
+function reachedLastWord(ref, aligned) {
+  if (!ref || !ref.words.length) return false
+  const lastStart = ref.wordCharStart[ref.words.length - 1]
+  return aligned.frontier >= lastStart
+}
+
+/**
+ * Align the live token stream to the active page. Once the current page is
+ * fully consumed and the next page's opening word(s) are heard, switch to
+ * that page immediately and keep aligning there in the same session.
  */
 function alignLive(store) {
   if (!currentRef) return
-  if (observedChars.length >= currentRef.refCodes.length - 32) {
+  const aligned = alignObserved(currentRef, observedChars, { final: false })
+  if (reachedLastWord(currentRef, aligned)) {
     const advance = detectAdvance(store)
     if (advance) {
       advanceToNextPage(
@@ -213,7 +228,6 @@ function alignLive(store) {
       return
     }
   }
-  const aligned = alignObserved(currentRef, observedChars, { final: false })
   applyActiveAlignment(store, aligned, currentRef)
 }
 
@@ -281,7 +295,8 @@ async function finishSession(store, sid) {
   }
   if (sid !== sessionSid || !store.enabled || !currentRef) return
 
-  const advance = detectAdvance(store)
+  const aligned = alignObserved(currentRef, observedChars, { final: true })
+  const advance = reachedLastWord(currentRef, aligned) ? detectAdvance(store) : null
   if (advance) {
     advanceToNextPage(
       store,
@@ -291,7 +306,6 @@ async function finishSession(store, sid) {
       true,
     )
   } else {
-    const aligned = alignObserved(currentRef, observedChars, { final: true })
     applyActiveAlignment(store, aligned, currentRef)
   }
 

@@ -105,7 +105,7 @@
 
 ### 11. No full-app tests, lint, or type checking
 - **Evidence:** No full-app test runner, ESLint config, or TS. `package.json` now has
-  `test:tasmee` (`scripts/test-tasmee.mjs`, 24 Node checks covering aligner cases, next-page
+  `test:tasmee` (`scripts/test-tasmee.mjs`, 27 Node checks covering aligner cases, next-page
   detection across all 603 transitions, token vocab, streaming fbank vs offline, resampler
   block boundaries); browser flows (offline pack, tasmee start selection, page auto-advance,
   offline reload with fake/real audio) were verified via WebDriver scripts outside the repo.
@@ -186,10 +186,10 @@
   the whole word `err`. Real recitation tests showed omitted word-initial hamzat wasl `ء`
   (now tolerated for words starting with `ٱ`) and occasional consonant confusions (e.g. `ض`↔`د`).
   Camera/mic quality, madd length, and tajweed are not graded. Auto page turn
-  (`detectNextPage`) requires ~46 matched consonants of the next page's opening probe after
-  the current page reference; recognition noise can delay detection (part of the next page
-  is then already recited before the page turns), miss the transition until the stop flush,
-  or shift the observed slice boundary by a character or two. First tasmee use downloads
+  (`detectNextPage`) normally confirms the next page's opening word (first-word probe padded
+  to ≥6 consonants) after the current page reference and falls back to 16/64-consonant probes
+  when that word is noisy; recognition noise can delay the turn by a few words, miss the
+  transition until the stop flush, or shift the observed slice boundary by a character or two. First tasmee use downloads
   ~83 MB model + ORT (`tasmee-model` cache), uses CPU/WASM inference in a worker, and the UI
   explicitly says results can be wrong and do not replace a teacher.
 - **Symptom:** Valid recitation can be marked `err`; results are a learning aid only.

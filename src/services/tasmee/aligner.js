@@ -469,10 +469,10 @@ export function detectNextPage(ref, observed, options = {}) {
     1,
     Math.floor(options.windowChars ?? (previousRef ? 1200 : 800)),
   )
-  const probeChars = Math.max(1, Math.floor(options.probeChars ?? 64))
   const minRatio = options.minRatio ?? 0.72
-  const minMatch = Math.max(1, Math.floor(options.minMatch ?? 46))
   const maxRefGap = Math.max(0, Math.floor(options.maxRefGap ?? 6))
+  const windowStart = Math.max(0, observed.length - windowChars)
+  const window = observed.slice(windowStart)
 
   const empty = {
     detected: false,
@@ -485,14 +485,64 @@ export function detectNextPage(ref, observed, options = {}) {
     basmalahMatched: 0,
     basmalahRatio: 0,
     frontier: 0,
-    windowStart: Math.max(0, observed.length - windowChars),
+    windowStart,
     nextStart: null,
   }
   if (!ref || !ref.refCodes || !ref.refCodes.length || !observed.length) return empty
 
-  const windowStart = Math.max(0, observed.length - windowChars)
-  const window = observed.slice(windowStart)
+  // The page turn should happen as soon as the opening word is recognizable,
+  // not after the whole first ayah. Very short opening words are padded to at
+  // least six consonants because a one/two-consonant probe is too ambiguous
+  // against the tail of the current page. If recognition noise makes that
+  // early probe fail, progressively longer probes give it another chance.
+  const firstWordChars =
+    ref.wordCharEnd && ref.wordCharEnd.length && ref.wordCharStart
+      ? ref.wordCharEnd[0] - ref.wordCharStart[0]
+      : 0
+  const requestedProbe =
+    options.probeChars !== undefined && options.probeChars !== null
+      ? Math.max(1, Math.floor(options.probeChars))
+      : null
+  let probes
+  if (requestedProbe) {
+    probes = [Math.min(ref.refCodes.length, requestedProbe)]
+  } else {
+    const early = Math.max(6, firstWordChars)
+    const lengths = [early, Math.max(16, early), Math.max(64, early)]
+      .map((n) => Math.min(ref.refCodes.length, n))
+      .filter((n) => n > 0)
+    probes = [...new Set(lengths)].sort((a, b) => a - b)
+  }
+
+  let last = null
+  for (const probeChars of probes) {
+    const result = detectWithProbe(
+      ref,
+      window,
+      windowStart,
+      probeChars,
+      previousRef,
+      { minRatio, maxRefGap, minMatch: options.minMatch },
+    )
+    if (result.detected) return result
+    last = result
+  }
+  return last || empty
+}
+
+/**
+ * One probe attempt with a fixed number of next-page consonants.
+ * Kept separate so the public detector can retry with a longer opening
+ * prefix when the first attempt is too short or too noisy.
+ */
+function detectWithProbe(ref, window, windowStart, probeChars, previousRef, options) {
+  const minRatio = options.minRatio
+  const maxRefGap = options.maxRefGap
   const pageLen = Math.min(probeChars, ref.refCodes.length)
+  const minMatch =
+    options.minMatch !== undefined && options.minMatch !== null
+      ? Math.max(1, Math.floor(options.minMatch))
+      : Math.max(1, Math.ceil(pageLen * minRatio))
   let pageText = ''
   for (let i = 0; i < pageLen; i++) pageText += String.fromCharCode(ref.refCodes[i])
   const basmText = ref.hasBasmalah ? BASMALAH_SKELETON : ''
@@ -505,20 +555,19 @@ export function detectNextPage(ref, observed, options = {}) {
     for (let i = 0; i < previousLen; i++) {
       previousText += String.fromCharCode(previousRef.refCodes[i])
     }
-    const combinedText = previousText + basmText + pageText
-    const boundary = previousLen + basmText.length
+    // The displayed basmalah before the next page is optional. Leaving it out
+    // of the combined reference lets the aligner treat a recited basmalah as
+    // leading observed insertions, which still places `nextStart` after it.
+    const combinedText = previousText + pageText
+    const boundary = previousLen
     const totalLen = combinedText.length
-    const result = alignAnchored(combinedText, window, boundary, totalLen - refTol)
+    const result = alignAnchored(combinedText, window, boundary, Math.max(1, totalLen - refTol))
     const frontierOk = result.jEnd > 0 && result.jEnd >= totalLen - refTol
     const consumedEnd = Math.min(totalLen, result.jEnd)
     const stats =
       frontierOk && consumedEnd > boundary
         ? countMatches(result.states, boundary, consumedEnd)
         : { matched: 0, total: pageLen, ratio: 0 }
-    const basmStats =
-      basmText && result.jEnd > previousLen
-        ? countMatches(result.states, previousLen, Math.min(boundary, result.jEnd))
-        : { matched: 0, total: basmText.length, ratio: 0 }
     let detected =
       frontierOk &&
       stats.matched >= minMatch &&
@@ -539,16 +588,17 @@ export function detectNextPage(ref, observed, options = {}) {
       total: stats.total,
       ratio: stats.ratio,
       probeChars: pageLen,
-      usedBasmalah: !!basmText && basmStats.matched > 0,
-      basmalahMatched: basmStats.matched,
-      basmalahRatio: basmStats.ratio,
+      usedBasmalah: false,
+      basmalahMatched: 0,
+      basmalahRatio: 0,
       frontier: result.jEnd,
       windowStart,
       nextStart,
     }
   }
 
-  // Probe-only fallback (no previous-page context).
+  // Probe-only fallback (no previous-page context), useful for isolated
+  // experiments/tests. Accept an optional recited basmalah.
   let usedBasmalah = false
   let result
   let basmalahMatched = 0
@@ -602,4 +652,5 @@ export function detectNextPage(ref, observed, options = {}) {
     nextStart,
   }
 }
+
 export { TOKENS }

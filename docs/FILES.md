@@ -59,7 +59,7 @@
 | `src/stores/audioStore.js` | ✅ | Reciter, playback element, continuous mode, next/prev. Storage key `quran_audio_data_v2`. |
 | `src/stores/bookmarks.js` | 🗑️ | Duplicate bookmark store (`quran-bookmarks` key). Never imported. |
 | `src/stores/counter.js` | 🗑️ | Vue starter demo store. Never imported. |
-| `src/stores/tasmeeStore.js` | ✅ | Tasmee session state + worker/capture orchestration: `enable`, `start`, `stop`, `restart`, `disable`, `toggle`, `setStartWord`, `setStartVerse`, `toggleStartPicking`; start word/verse/options and `startLocked`/`pickingStart`, `startPage`/`activeWordOffset`, phases, `sid` session guard, results/stats, model download progress, next-page preloading + `detectNextPage` auto advance keeping the same session. Not persisted. |
+| `src/stores/tasmeeStore.js` | ✅ | Tasmee session state + worker/capture orchestration: `enable`, `start`, `stop`, `restart`, `disable`, `toggle`, `setStartWord`, `setStartVerse`, `toggleStartPicking`; start word/verse/options and `startLocked`/`pickingStart`, `startPage`/`activeWordOffset`, phases, `sid` session guard, results/stats, model download progress, next-page preloading + `detectNextPage` auto advance as soon as the next page's opening word is heard, keeping the same session. Not persisted. |
 
 ---
 
@@ -75,7 +75,7 @@
 | `src/services/tasmee/resampler.js` | ✅ | `StreamResampler` streaming linear-interpolation resampler (block-boundary safe); used when AudioContext runs at device rate. |
 | `src/services/tasmee/fbank.js` | ✅ | `StreamingFbank` Kaldi-compatible 80-dim filterbank (25 ms/10 ms, Povey window, preemph 0.97, 512 FFT, mel 20..Nyquist−400, snip_edges=false); verified vs Python. |
 | `src/services/tasmee/tasmeeWorker.js` | ✅ | Dedicated worker (bundled `?worker`): loads/caches ONNX model + local ORT via Cache API `tasmee-model`, runs chunked Zipformer + greedy CTC, emits `tokens`; serialized `sid` job queue. |
-| `src/services/tasmee/aligner.js` | ✅ | `buildPageReference(page)` (incl. `hasBasmalah`), `sliceReference(ref, startWord)`, `referenceVerseStarts(ref)`, `tokensToSkeletonChars`, `alignObserved(ref, observed, {final})`, `detectNextPage(ref, observed, {previousRef,...})` (anchored opening-probe + previous-page gate → `nextStart`), `pageVerseOrder`, `BASMALAH_SKELETON`; semi-global consonant DP → per-word pending/ok/err; tolerant elided word-initial hamzat wasl. |
+| `src/services/tasmee/aligner.js` | ✅ | `buildPageReference(page)` (incl. `hasBasmalah`), `sliceReference(ref, startWord)`, `referenceVerseStarts(ref)`, `tokensToSkeletonChars`, `alignObserved(ref, observed, {final})`, `detectNextPage(ref, observed, {previousRef,...})` (anchored early opening-word probe with 16/64-consonant fallbacks + previous-page gate → `nextStart`), `pageVerseOrder`, `BASMALAH_SKELETON`; semi-global consonant DP → per-word pending/ok/err; tolerant elided word-initial hamzat wasl. |
 | `src/services/tasmee/skeleton.js` | ✅ | Arabic diacritic stripping + consonant-skeleton normalization; `TOKEN_SKELETONS` per 251-token vocab. |
 | `src/services/tasmee/tokenTable.js` | ✅ | `TOKENS` (251 entries) + `BLANK_ID = 250` from `public/models/tokens.txt`. |
 | `src/services/tasmee/modelIo.json` | 📦 | Model I/O names/shapes/cache states/chunking used by the worker (bundled). |
@@ -91,7 +91,7 @@
 | `scripts/data/tasmee-verses.json` | Committed tasmee reference (6,236 verses / 77,433 words / 311,886 base64 token bytes; legacy `m` fields remain but the runtime ignores them). |
 | `scripts/validate-pages.mjs` | Validates all page files, schema v2, tasmee bounds/tokens/gmap (and legacy `mut` when present), verse order, basmalah rules, manifest, and compares against the live API with `--compare`. |
 | `scripts/pack-resources.mjs` | Packs page fonts + page JSON into 47 gitignored bundles (`public/font-bundles/b1.bin … b47.bin`, ~49 MB: `QFB2` magic, format version 2, validates schema v2 + tasmee). Runs via `predev` / `prebuild` / `npm run resources:pack`; flags `--check`, `--force`; reuses bundles newer than their sources. |
-| `scripts/test-tasmee.mjs` | Node self-checks (`npm run test:tasmee`, 24 tests): reference/aligner cases (exact/partial/wrong/early-stop/hamzat wasl, mid-page/next-surah slice), next-page detector (all 603 transitions, no current-page false positives, omitted/recited basmalah, delayed windows, mid-page slice starts, 10% probe substitutions), token vocab, streaming fbank vs offline, resampler block boundaries. |
+| `scripts/test-tasmee.mjs` | Node self-checks (`npm run test:tasmee`, 27 tests): reference/aligner cases (exact/partial/wrong/early-stop/hamzat wasl, mid-page/next-surah slice), next-page detector (all 603 transitions, no current-page false positives, omitted/recited basmalah, delayed windows, mid-page slice starts, 10% probe substitutions), token vocab, streaming fbank vs offline, resampler block boundaries. |
 
 ---
 

@@ -242,9 +242,9 @@ sequenceDiagram
     W-->>TS: tokens {sid, ids}
     TS->>AL: alignObserved(ref, observedChars, final:false)
     AL-->>TS: per-word pending/ok/err
-    Note over TS,AL: once the current page is nearly complete,<br/>detectNextPage(nextRef, observed, {previousRef})<br/>checks the next page's opening probe
+    Note over TS,AL: once the current page reaches its last word,<br/>detectNextPage(nextRef, observed, {previousRef})<br/>checks the next page's opening-word probe
     TS-->>MP: progressive reveal + verdict classes
-    opt next page's opening ayah heard
+    opt next page's opening word heard
         TS->>TS: switch activeRef/current page, slice observed tail at nextStart,<br/>load nextRef, keep the same session (worker + mic)
         TS->>MP: render next page and continue revealing there
     end
@@ -268,8 +268,10 @@ sequenceDiagram
   (`sliceReference`). The start is locked as soon as **بدء التسميع** is pressed: the
   selector/button disable, `restart()` keeps the same start, and only exiting/re-entering
   tasmee resets it. While listening, `nextRef` is preloaded for page `page + 1`; token batches
-  (and the final flush) call `detectNextPage(nextRef, observedChars, { previousRef: currentRef })`.
-  When it detects the next page's opening consonants, `advanceToNextPage()` switches
+  call `detectNextPage(nextRef, observedChars, { previousRef: currentRef })` once the live
+  alignment has reached the current page's last word (`reachedLastWord()`, checked on the
+  alignment frontier rather than the shorter observed consonant stream). When it recognizes
+  the next page's opening word, `advanceToNextPage()` switches
   `currentRef`/`page`, resets `activeWordOffset`, slices the observed stream at the detector's
   `nextStart`, updates the reader page (`quranStore.setCurrentPage` + `goToPage`), preloads the
   following page, and keeps the worker/microphone session running.
@@ -299,14 +301,17 @@ sequenceDiagram
   `ٱ` is treated as optional (pronounced in isolation, elided in connected recitation).
   Stopping early (`final: true`) turns a partially-heard word into `err` and leaves untouched
   words `pending`. `detectNextPage(ref, observed, { previousRef })` aligns the current page
-  reference + the next page's optional basmalah + its opening probe (64 consonants) against the
-  observed stream with free leading/trailing observed skip; detection requires crossing the
-  current page reference and matching the probe (defaults: ratio ≥ 0.72, ≥ 46 matched
-  consonants, up to 6 trailing reference consonants), which rejects repeated phrases inside the
-  current page. It returns `nextStart` (observed index of the next page's first word, after any
-  recited basmalah) so the store can slice the observed tail. Without `previousRef` it aligns
-  the probe alone (handy for tests), accepting an optional recited basmalah when its match
-  coverage passes the basmalah branch.
+  reference + the next page's optional basmalah + an opening-word probe against the observed
+  stream with free leading/trailing observed skip; detection requires crossing the current
+  page reference and matching the probe (ratio ≥ 0.72; default trailing tolerance up to 6
+  reference consonants scaled by probe length). The probe starts at the first word's consonant
+  count padded to at least 6 consonants, so the page turns as soon as the opening word is
+  recognized rather than after its ayah; if that short probe is too noisy it retries with 16
+  then 64 consonants (12 and 47 matches respectively). Requiring the current page reference
+  first rejects repeated phrases inside the current page. It returns `nextStart` (observed
+  index of the next page's first word, after any recited basmalah) so the store can slice the
+  observed tail. Without `previousRef` it aligns the probe alone (handy for tests), accepting
+  an optional recited basmalah when its match coverage passes the basmalah branch.
 - `src/components/TasmeeDock.vue` — always-accessible bottom dock: phase badge/progress
   (model download %, compiling, preparing mic, listening, final analysis, review), a start
   row (**ابدأ من** verse select + **تحديد كلمة** word picker, disabled and shown as **البداية
@@ -338,12 +343,13 @@ page JSON (with `tasmee`), and `/tasmee/worklet.js` are precached.
 **Known limits:** whisper/quiet audio, recitation style, and connected-joint rules (e.g.
 hamzat wasl, madd length, occasional consonant confusions) can produce false errors; the
 aligner treats any substituted/deleted consonant as an error rather than a soft warning.
-Auto page turn is approximate too: it needs enough clear matching consonants at the start of
-the next page (including after an optional recited basmalah); heavy noise can delay detection
-(more of the next page is then already recited) or, less commonly, miss the transition until
-the next flush, and boundary slicing can be off by a character or two under substitutions/
-deletions (leading extra chars are tolerated as insertions; aligner tests cover 10% probe
-substitutions and all 603 exact transitions with no current-page false positives).
+Auto page turn is approximate too: it normally fires as soon as the opening word of the next
+page is recognized (including after an optional recited basmalah); heavy noise on that word
+falls back to 16/64-consonant probes and can delay the turn by a few words, or less commonly
+miss the transition until the next flush, and boundary slicing can be off by a character or
+two under substitutions/deletions (leading extra chars are tolerated as insertions; aligner
+tests cover early opening-word detection for all 603 transitions, 10% probe substitutions,
+omitted basmalah, and no false turns on the current page alone).
 Verified E2E: page 1 masks 29 mapped words (7 ayah-number glyphs stay unmasked); synthetic
 real-audio recitation resolved all words and, continuing into Al-Baqarah, auto-turned to page
 2 while still listening (13 words revealed, review muted 21 untouched words); restart returned
